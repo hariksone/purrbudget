@@ -1,0 +1,52 @@
+<?php
+
+namespace App\Filament\Resources\Transactions\Pages;
+
+use App\Filament\Resources\Transactions\TransactionResource;
+use App\Models\Transaction;
+use Filament\Actions\DeleteAction;
+use Filament\Resources\Pages\EditRecord;
+use Illuminate\Support\Arr;
+
+class EditTransaction extends EditRecord
+{
+    protected static string $resource = TransactionResource::class;
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            DeleteAction::make()
+                ->visible(fn (): bool => TransactionResource::canDelete($this->getRecord())),
+        ];
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        $record = $this->getRecord();
+
+        if (! $record instanceof Transaction) {
+            return $data;
+        }
+
+        if (! TransactionResource::hasLockedMonobankFields($record, 'edit')) {
+            return $data;
+        }
+
+        return array_merge(Arr::only($record->getAttributes(), [
+            'user_id',
+            'account_id',
+            'created_by',
+            'transfer_destination_account_id',
+            'type',
+            'external_source',
+            'external_id',
+            'external_payload',
+            'amount',
+            'happened_at',
+        ]), Arr::only($data, ['category_id', 'note']));
+    }
+}

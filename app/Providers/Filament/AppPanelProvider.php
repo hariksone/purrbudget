@@ -1,0 +1,101 @@
+<?php
+
+namespace App\Providers\Filament;
+
+use App\Filament\Pages\Dashboard;
+use App\Filament\Widgets\AccountsBalanceOverview;
+use App\Filament\Widgets\BudgetOverview;
+use App\Filament\Widgets\ExpensesByCategoryChart;
+use Filament\Auth\Pages\Login;
+use Filament\Http\Middleware\Authenticate;
+use Filament\Http\Middleware\AuthenticateSession;
+use Filament\Http\Middleware\DisableBladeIconComponents;
+use Filament\Http\Middleware\DispatchServingFilamentEvent;
+use Filament\Panel;
+use Filament\PanelProvider;
+use Filament\Support\Assets\Css;
+use Filament\Support\Facades\FilamentAsset;
+use Filament\View\PanelsRenderHook;
+use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
+use Illuminate\Cookie\Middleware\EncryptCookies;
+use Illuminate\Foundation\Http\Middleware\PreventRequestForgery;
+use Illuminate\Routing\Middleware\SubstituteBindings;
+use Illuminate\Session\Middleware\StartSession;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
+use MarcelWeidum\Passkeys\PasskeysPlugin;
+use Prunacatalin\FilamentLocaleSwitcher\Http\Middleware\ApplyLocale;
+use Prunacatalin\FilamentLocaleSwitcher\LocaleSwitchPlugin;
+
+class AppPanelProvider extends PanelProvider
+{
+    public function panel(Panel $panel): Panel
+    {
+        FilamentAsset::register([
+            Css::make('custom-stylesheet', public_path('css/app/custom-stylesheet.css')),
+        ]);
+
+        return $panel
+            ->default()
+            ->id('app')
+            ->path('/')
+            ->login()
+            ->brandName(__('budget.logo.pur').__('budget.logo.budget'))
+            ->brandLogo(fn () => view('filament.admin.logo'))
+            ->brandLogoHeight('3.8rem')
+            ->favicon('favicon.png')
+            ->topNavigation()
+            ->profile()
+            ->spa()
+            ->simpleProfilePage(false)
+            ->registration()
+            ->darkMode(false)
+            ->renderHook(
+                PanelsRenderHook::HEAD_END,
+                fn (): string => view('filament.components.timeline-density-styles')->render(),
+            )
+            ->renderHook(
+                PanelsRenderHook::SIMPLE_LAYOUT_START,
+                fn (): string => view('filament.auth.language-switcher')->render(),
+                scopes: Login::class,
+            )
+            ->colors([
+                'primary' => '#4d7c3f',
+            ])
+            ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
+            ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
+            ->pages([
+                Dashboard::class,
+            ])
+            ->discoverWidgets(in: app_path('Filament/Widgets'), for: 'App\Filament\Widgets')
+            ->widgets([
+                BudgetOverview::class,
+                AccountsBalanceOverview::class,
+                ExpensesByCategoryChart::class,
+            ])
+            ->middleware([
+                EncryptCookies::class,
+                AddQueuedCookiesToResponse::class,
+                StartSession::class,
+                AuthenticateSession::class,
+                ShareErrorsFromSession::class,
+                PreventRequestForgery::class,
+                SubstituteBindings::class,
+                DisableBladeIconComponents::class,
+                DispatchServingFilamentEvent::class,
+                ApplyLocale::class,
+            ])
+            ->plugin(
+                LocaleSwitchPlugin::make()
+                    ->locales(['uk', 'en'])
+                    ->labels([
+                        'uk' => 'Українська',
+                        'en' => 'English',
+                    ])
+                    ->persist('session'),
+            )
+            ->plugin(PasskeysPlugin::make())
+            ->authMiddleware([
+                Authenticate::class,
+            ]);
+    }
+}

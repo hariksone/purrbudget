@@ -1,0 +1,6 @@
+.fi-locale-switcher .fi-dropdown-panel {
+    background: var(--color-white)!important;
+}
+.fi-locale-switcher button:first-child span {
+    font-size: 1.75rem!important;
+}
