@@ -43,10 +43,11 @@ class AccountBalanceService
             ->where('type', 'transfer')
             ->sum('amount');
 
-        $transferIn = (float) Transaction::query()
+        $transferIn = (float) (Transaction::query()
             ->where('transfer_destination_account_id', $account->getKey())
             ->where('type', 'transfer')
-            ->sum('amount');
+            ->selectRaw('COALESCE(SUM(COALESCE(destination_amount, amount)), 0) as total')
+            ->value('total') ?? 0);
 
         $balance = (float) $account->opening_balance + $income - $expenses - $transferOut + $transferIn;
 

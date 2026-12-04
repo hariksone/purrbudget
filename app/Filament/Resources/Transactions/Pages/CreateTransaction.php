@@ -32,6 +32,7 @@ class CreateTransaction extends CreateRecord
 
         if (($data['type'] ?? 'expense') !== 'transfer') {
             $data['transfer_destination_account_id'] = null;
+            $data['destination_amount'] = null;
         }
 
         return $data;

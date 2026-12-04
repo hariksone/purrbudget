@@ -13,7 +13,7 @@ class BudgetsProgressOverview extends Widget
 {
     use InteractsWithPageFilters;
 
-    protected static ?int $sort = 5;
+    protected static ?int $sort = 6;
 
     protected string $view = 'filament.widgets.budgets-progress-overview';
 

@@ -13,3 +13,6 @@ Schedule::command('monobank:dispatch-syncs')
 
 Schedule::command('recurring:process-due')
     ->dailyAt('08:00');
+
+Schedule::command('currency:sync-rates')
+    ->everySixHours();

@@ -2,7 +2,10 @@
 
 namespace App\Filament\Widgets;
 
+use App\Models\Account;
 use App\Models\Transaction;
+use App\Models\User;
+use App\Services\Currency\CurrencyExchangeService;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Illuminate\Database\Eloquent\Builder;
@@ -11,19 +14,62 @@ class ExpensesByCategoryChart extends ChartWidget
 {
     use InteractsWithPageFilters;
 
-    protected static ?int $sort = 4;
+    protected static ?int $sort = 5;
 
     protected ?string $maxHeight = '320px';
 
     protected int|string|array $columnSpan = 'full';
 
+    protected function getFilters(): ?array
+    {
+        $user = auth()->user();
+        $userId = auth()->id();
+
+        if (! $userId) {
+            return null;
+        }
+
+        $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
+
+        $currencies = Account::query()
+            ->where('user_id', $userId)
+            ->distinct()
+            ->orderBy('currency')
+            ->pluck('currency')
+            ->map(fn (string $currency): string => strtoupper(trim($currency)) ?: 'UAH')
+            ->unique()
+            ->values();
+
+        if ($currencies->count() <= 1 && ($currencies->isEmpty() || $currencies->first() === $baseCurrency)) {
+            return null;
+        }
+
+        $options = [
+            'base' => __('budget.dashboard.currency_filter_base', ['currency' => $baseCurrency]),
+        ];
+
+        foreach ($currencies as $currency) {
+            $options[$currency] = $currency;
+        }
+
+        return $options;
+    }
+
     protected function getData(): array
     {
         $filters = $this->filters ?? [];
+        $user = auth()->user();
         $userId = auth()->id();
+        $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
+        $activeCurrencyFilter = filled($this->filter) ? strtoupper($this->filter) : 'BASE';
+        $targetCurrency = $activeCurrencyFilter === 'BASE' ? $baseCurrency : $activeCurrencyFilter;
 
-        $categoryExpenses = Transaction::query()
+        $exchangeService = app(CurrencyExchangeService::class);
+        $ratesToUah = $exchangeService->ratesToUah();
+
+        $rows = Transaction::query()
             ->leftJoin('categories', 'categories.id', '=', 'transactions.category_id')
+            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->where('transactions.user_id', $userId)
             ->where('transactions.type', 'expense')
             ->when(
@@ -34,6 +80,10 @@ class ExpensesByCategoryChart extends ChartWidget
             ->when(
                 filled($filters['date_to'] ?? null),
                 fn (Builder $query): Builder => $query->whereDate('transactions.happened_at', '<=', $filters['date_to']),
+            )
+            ->when(
+                $activeCurrencyFilter !== 'BASE',
+                fn (Builder $query): Builder => $query->where('accounts.currency', $activeCurrencyFilter),
             )
             ->when(
                 filled($filters['account_id'] ?? null),
@@ -53,28 +103,55 @@ class ExpensesByCategoryChart extends ChartWidget
                         ->where('user_id', $userId),
                 ),
             )
+            ->selectRaw('categories.id as category_id')
             ->selectRaw('categories.system_key as category_system_key')
             ->selectRaw('COALESCE(categories.name, ?) as category_name', [__('budget.categories.without_category')])
             ->selectRaw('COALESCE(categories.color, ?) as category_color', ['#94A3B8'])
+            ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency")
             ->selectRaw('SUM(transactions.amount) as total_amount')
-            ->groupBy('categories.system_key', 'categories.name', 'categories.color')
-            ->orderByDesc('total_amount')
-            ->limit(8)
+            ->groupBy('categories.id', 'categories.system_key', 'categories.name', 'categories.color', 'accounts.currency')
             ->get();
+
+        $aggregated = [];
+
+        foreach ($rows as $row) {
+            $rowCurrency = strtoupper((string) $row->currency) ?: 'UAH';
+            $amount = (float) $row->total_amount;
+
+            if ($activeCurrencyFilter === 'BASE') {
+                $converted = $exchangeService->convert($amount, $rowCurrency, $baseCurrency, $ratesToUah);
+                $amount = $converted ?? $amount;
+            }
+
+            $key = ($row->category_id ?? 'uncategorized').':'.$row->category_name;
+
+            if (! isset($aggregated[$key])) {
+                $aggregated[$key] = [
+                    'label' => filled($row->category_system_key)
+                        ? __("budget.categories.defaults.{$row->category_system_key}")
+                        : $row->category_name,
+                    'color' => $row->category_color,
+                    'total' => 0.0,
+                ];
+            }
+
+            $aggregated[$key]['total'] = round($aggregated[$key]['total'] + $amount, 2);
+        }
+
+        $topCategories = collect($aggregated)
+            ->sortByDesc('total')
+            ->take(8)
+            ->values();
 
         return [
             'datasets' => [
                 [
-                    'label' => __('budget.transaction_types.expense'),
-                    'data' => $categoryExpenses->pluck('total_amount')->map(fn ($amount): float => round((float) $amount, 2))->all(),
-                    'backgroundColor' => $categoryExpenses->pluck('category_color')->all(),
+                    'label' => __('budget.transaction_types.expense')." ({$targetCurrency})",
+                    'data' => $topCategories->pluck('total')->all(),
+                    'backgroundColor' => $topCategories->pluck('color')->all(),
                 ],
             ],
-            'labels' => $categoryExpenses
-                ->map(fn ($entry): string => filled($entry->category_system_key)
-                    ? __("budget.categories.defaults.{$entry->category_system_key}")
-                    : $entry->category_name)
-                ->all(),
+            'labels' => $topCategories->pluck('label')->all(),
         ];
     }
 

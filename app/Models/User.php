@@ -15,7 +15,7 @@ use Illuminate\Notifications\Notifiable;
 use Laravel\Passkeys\Contracts\PasskeyUser;
 use Laravel\Passkeys\PasskeyAuthenticatable;
 
-#[Fillable(['name', 'email', 'password'])]
+#[Fillable(['name', 'email', 'password', 'base_currency'])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements FilamentUser, PasskeyUser
 {
@@ -67,6 +67,11 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
     public function savingsGoals(): HasMany
     {
         return $this->hasMany(SavingsGoal::class);
+    }
+
+    public function preferredBaseCurrency(): string
+    {
+        return strtoupper(trim((string) ($this->base_currency ?? 'UAH'))) ?: 'UAH';
     }
 
     protected function casts(): array

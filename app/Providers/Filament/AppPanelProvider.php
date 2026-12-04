@@ -2,10 +2,12 @@
 
 namespace App\Providers\Filament;
 
+use App\Filament\Pages\Auth\EditProfile;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Widgets\AccountsBalanceOverview;
 use App\Filament\Widgets\BudgetOverview;
 use App\Filament\Widgets\BudgetsProgressOverview;
+use App\Filament\Widgets\CashflowTrendChart;
 use App\Filament\Widgets\ExpensesByCategoryChart;
 use App\Filament\Widgets\SavingsGoalsOverview;
 use App\Filament\Widgets\UpcomingRecurringWidget;
@@ -47,9 +49,8 @@ class AppPanelProvider extends PanelProvider
             ->brandLogoHeight('3.8rem')
             ->favicon('favicon.png')
             ->topNavigation()
-            ->profile()
+            ->profile(EditProfile::class, isSimple: false)
             ->spa()
-            ->simpleProfilePage(false)
             ->registration()
             ->darkMode(false)
             ->renderHook(
@@ -73,6 +74,7 @@ class AppPanelProvider extends PanelProvider
             ->widgets([
                 BudgetOverview::class,
                 AccountsBalanceOverview::class,
+                CashflowTrendChart::class,
                 ExpensesByCategoryChart::class,
                 BudgetsProgressOverview::class,
                 UpcomingRecurringWidget::class,

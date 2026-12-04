@@ -4,7 +4,10 @@ namespace App\Filament\Widgets;
 
 use App\Models\Account;
 use App\Models\Transaction;
+use App\Models\User;
+use App\Services\Currency\CurrencyExchangeService;
 use App\Support\MoneyFormatter;
+use Carbon\Carbon;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -18,8 +21,13 @@ class BudgetOverview extends StatsOverviewWidget
 
     protected function getStats(): array
     {
+        $user = auth()->user();
         $userId = auth()->id();
+        $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
         $accountFilter = $this->filters['account_id'] ?? null;
+
+        $exchangeService = app(CurrencyExchangeService::class);
+        $ratesToUah = $exchangeService->ratesToUah();
 
         $balancesByCurrency = Account::query()
             ->where('user_id', $userId)
@@ -34,59 +42,205 @@ class BudgetOverview extends StatsOverviewWidget
 
         $fallbackCurrency = count($balancesByCurrency) === 1
             ? (string) array_key_first($balancesByCurrency)
-            : 'UAH';
+            : $baseCurrency;
 
-        $transactions = $this->getFilteredTransactionsQuery();
+        [$currentStart, $currentEnd, $previousStart, $previousEnd] = $this->resolveComparisonPeriods();
 
-        $incomeByCurrency = (clone $transactions)
-            ->where('transactions.type', 'income')
-            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
-            ->groupBy('accounts.currency')
-            ->pluck('total_amount', 'currency')
-            ->all();
+        $incomeByCurrency = $this->totalsByCurrencyForRange($currentStart, $currentEnd, 'income');
+        $expensesByCurrency = $this->totalsByCurrencyForRange($currentStart, $currentEnd, 'expense');
+        $previousIncomeByCurrency = $this->totalsByCurrencyForRange($previousStart, $previousEnd, 'income');
+        $previousExpensesByCurrency = $this->totalsByCurrencyForRange($previousStart, $previousEnd, 'expense');
 
-        $expensesByCurrency = (clone $transactions)
-            ->where('transactions.type', 'expense')
-            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
-            ->groupBy('accounts.currency')
-            ->pluck('total_amount', 'currency')
-            ->all();
+        $balanceDisplay = $this->formatBalanceStat($balancesByCurrency, $baseCurrency, $fallbackCurrency, $exchangeService, $ratesToUah);
+        $incomeDisplay = MoneyFormatter::formatCurrencyTotals($incomeByCurrency, $fallbackCurrency);
+        $expensesDisplay = MoneyFormatter::formatCurrencyTotals($expensesByCurrency, $fallbackCurrency);
 
-        $currentBalance = MoneyFormatter::formatCurrencyTotals($balancesByCurrency, $fallbackCurrency);
-        $income = MoneyFormatter::formatCurrencyTotals($incomeByCurrency, $fallbackCurrency);
-        $expenses = MoneyFormatter::formatCurrencyTotals($expensesByCurrency, $fallbackCurrency);
+        $incomeTrend = $this->resolvePeriodComparison(
+            $incomeByCurrency,
+            $previousIncomeByCurrency,
+            $baseCurrency,
+            $exchangeService,
+            $ratesToUah,
+            positiveIsGood: true,
+        );
+        $expensesTrend = $this->resolvePeriodComparison(
+            $expensesByCurrency,
+            $previousExpensesByCurrency,
+            $baseCurrency,
+            $exchangeService,
+            $ratesToUah,
+            positiveIsGood: false,
+        );
+
+        $incomeStat = Stat::make(__('budget.dashboard.month_income'), $incomeDisplay['primary'])
+            ->color('success')
+            ->description($this->combineDescriptions($incomeDisplay['secondary'], $incomeTrend['label']));
+
+        if ($incomeTrend['icon'] !== null) {
+            $incomeStat->descriptionIcon($incomeTrend['icon'])->descriptionColor($incomeTrend['color']);
+        }
+
+        $expensesStat = Stat::make(__('budget.dashboard.month_expenses'), $expensesDisplay['primary'])
+            ->color('danger')
+            ->description($this->combineDescriptions($expensesDisplay['secondary'], $expensesTrend['label']));
+
+        if ($expensesTrend['icon'] !== null) {
+            $expensesStat->descriptionIcon($expensesTrend['icon'])->descriptionColor($expensesTrend['color']);
+        }
 
         return [
-            Stat::make(__('budget.dashboard.current_balance'), $currentBalance['primary'])
-                ->description($currentBalance['secondary'])
+            Stat::make(__('budget.dashboard.current_balance'), $balanceDisplay['primary'])
+                ->description($balanceDisplay['secondary'])
                 ->color('warning'),
-            Stat::make(__('budget.dashboard.month_income'), $income['primary'])
-                ->description($income['secondary'])
-                ->color('success'),
-            Stat::make(__('budget.dashboard.month_expenses'), $expenses['primary'])
-                ->description($expenses['secondary'])
-                ->color('danger'),
+            $incomeStat,
+            $expensesStat,
         ];
     }
 
-    private function getFilteredTransactionsQuery(): Builder
+    /**
+     * @param  array<string, float|int|string>  $balancesByCurrency
+     * @param  array<string, float>  $ratesToUah
+     * @return array{primary: string, secondary: ?string}
+     */
+    private function formatBalanceStat(
+        array $balancesByCurrency,
+        string $baseCurrency,
+        string $fallbackCurrency,
+        CurrencyExchangeService $exchangeService,
+        array $ratesToUah,
+    ): array {
+        $nonZeroCurrencies = array_filter(
+            $balancesByCurrency,
+            static fn (float|int|string $amount): bool => abs((float) $amount) > 0.00001,
+        );
+
+        $needsConversion = count($nonZeroCurrencies) > 1
+            || (count($nonZeroCurrencies) === 1 && strtoupper((string) array_key_first($nonZeroCurrencies)) !== $baseCurrency);
+
+        if ($needsConversion) {
+            $converted = $exchangeService->convertTotalsToBaseCurrency($balancesByCurrency, $baseCurrency, $ratesToUah);
+
+            if ($converted !== null) {
+                $nativeParts = [];
+
+                foreach ($nonZeroCurrencies as $currency => $amount) {
+                    $nativeParts[] = MoneyFormatter::format($amount, (string) $currency);
+                }
+
+                return [
+                    'primary' => MoneyFormatter::format($converted, $baseCurrency),
+                    'secondary' => implode(' · ', $nativeParts),
+                ];
+            }
+        }
+
+        return MoneyFormatter::formatCurrencyTotals($balancesByCurrency, $fallbackCurrency);
+    }
+
+    /**
+     * @return array<string, float|int|string>
+     */
+    private function totalsByCurrencyForRange(Carbon $from, Carbon $to, string $type): array
+    {
+        return $this->getFilteredTransactionsQuery($from, $to)
+            ->where('transactions.type', $type)
+            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
+            ->groupBy('accounts.currency')
+            ->pluck('total_amount', 'currency')
+            ->all();
+    }
+
+    /**
+     * @return array{0: Carbon, 1: Carbon, 2: Carbon, 3: Carbon}
+     */
+    private function resolveComparisonPeriods(): array
+    {
+        $filters = $this->filters ?? [];
+        $hasCustomRange = filled($filters['date_from'] ?? null) || filled($filters['date_to'] ?? null);
+
+        if (! $hasCustomRange) {
+            $currentStart = now()->startOfMonth();
+            $currentEnd = now()->endOfMonth();
+            $previousStart = $currentStart->copy()->subMonthNoOverflow()->startOfMonth();
+            $previousEnd = $previousStart->copy()->endOfMonth();
+
+            return [$currentStart, $currentEnd, $previousStart, $previousEnd];
+        }
+
+        $currentStart = filled($filters['date_from'] ?? null)
+            ? Carbon::parse($filters['date_from'])->startOfDay()
+            : now()->startOfMonth();
+
+        $currentEnd = filled($filters['date_to'] ?? null)
+            ? Carbon::parse($filters['date_to'])->endOfDay()
+            : now()->endOfDay();
+
+        $days = max(1, (int) $currentStart->copy()->startOfDay()->diffInDays($currentEnd->copy()->startOfDay()) + 1);
+        $previousEnd = $currentStart->copy()->subDay()->endOfDay();
+        $previousStart = $previousEnd->copy()->subDays($days - 1)->startOfDay();
+
+        return [$currentStart, $currentEnd, $previousStart, $previousEnd];
+    }
+
+    /**
+     * @param  array<string, float|int|string>  $currentByCurrency
+     * @param  array<string, float|int|string>  $previousByCurrency
+     * @param  array<string, float>  $ratesToUah
+     * @return array{label: ?string, icon: ?string, color: ?string}
+     */
+    private function resolvePeriodComparison(
+        array $currentByCurrency,
+        array $previousByCurrency,
+        string $baseCurrency,
+        CurrencyExchangeService $exchangeService,
+        array $ratesToUah,
+        bool $positiveIsGood,
+    ): array {
+        $currentTotal = $exchangeService->convertTotalsToBaseCurrency($currentByCurrency, $baseCurrency, $ratesToUah);
+        $previousTotal = $exchangeService->convertTotalsToBaseCurrency($previousByCurrency, $baseCurrency, $ratesToUah);
+
+        if ($currentTotal === null || $previousTotal === null || $previousTotal <= 0) {
+            return ['label' => null, 'icon' => null, 'color' => null];
+        }
+
+        $deltaPercent = round((($currentTotal - $previousTotal) / $previousTotal) * 100, 1);
+
+        if (abs($deltaPercent) < 0.1) {
+            return [
+                'label' => __('budget.dashboard.period_unchanged'),
+                'icon' => null,
+                'color' => 'gray',
+            ];
+        }
+
+        $isIncrease = $deltaPercent > 0;
+        $signedPercent = ($isIncrease ? '+' : '').number_format($deltaPercent, 0).'%';
+
+        return [
+            'label' => __('budget.dashboard.vs_previous_period', ['percent' => $signedPercent]),
+            'icon' => $isIncrease ? 'heroicon-m-arrow-trending-up' : 'heroicon-m-arrow-trending-down',
+            'color' => $isIncrease
+                ? ($positiveIsGood ? 'success' : 'danger')
+                : ($positiveIsGood ? 'warning' : 'success'),
+        ];
+    }
+
+    private function combineDescriptions(?string $first, ?string $second): ?string
+    {
+        $parts = array_filter([$first, $second], static fn (?string $part): bool => filled($part));
+
+        return $parts !== [] ? implode(' · ', $parts) : null;
+    }
+
+    private function getFilteredTransactionsQuery(Carbon $from, Carbon $to): Builder
     {
         $userId = auth()->id();
         $filters = $this->filters ?? [];
 
         return Transaction::query()
             ->where('transactions.user_id', $userId)
-            ->when(
-                filled($filters['date_from'] ?? null),
-                fn (Builder $query): Builder => $query->whereDate('transactions.happened_at', '>=', $filters['date_from']),
-                fn (Builder $query): Builder => $query->where('transactions.happened_at', '>=', now()->startOfMonth()),
-            )
-            ->when(
-                filled($filters['date_to'] ?? null),
-                fn (Builder $query): Builder => $query->whereDate('transactions.happened_at', '<=', $filters['date_to']),
-            )
+            ->whereBetween('transactions.happened_at', [$from, $to])
             ->when(
                 filled($filters['account_id'] ?? null),
                 fn (Builder $query): Builder => $query->whereHas(

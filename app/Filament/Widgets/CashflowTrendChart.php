@@ -1,0 +1,183 @@
+<?php
+
+namespace App\Filament\Widgets;
+
+use App\Models\Transaction;
+use App\Models\User;
+use App\Services\Currency\CurrencyExchangeService;
+use Carbon\Carbon;
+use Filament\Widgets\ChartWidget;
+use Filament\Widgets\Concerns\InteractsWithPageFilters;
+use Illuminate\Database\Eloquent\Builder;
+
+class CashflowTrendChart extends ChartWidget
+{
+    use InteractsWithPageFilters;
+
+    protected static ?int $sort = 4;
+
+    protected ?string $maxHeight = '320px';
+
+    protected int|string|array $columnSpan = 'full';
+
+    public ?string $filter = '6';
+
+    protected function getFilters(): ?array
+    {
+        return [
+            '6' => __('budget.dashboard.last_6_months'),
+            '12' => __('budget.dashboard.last_12_months'),
+        ];
+    }
+
+    protected function getData(): array
+    {
+        $user = auth()->user();
+        $userId = auth()->id();
+        $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
+        $filters = $this->filters ?? [];
+
+        $monthsCount = (int) ($this->filter === '12' ? 12 : 6);
+        $anchorMonth = filled($filters['date_to'] ?? null)
+            ? Carbon::parse($filters['date_to'])->startOfMonth()
+            : now()->startOfMonth();
+
+        $rangeStart = $anchorMonth->copy()->subMonthsNoOverflow($monthsCount - 1)->startOfMonth();
+        $rangeEnd = $anchorMonth->copy()->endOfMonth();
+
+        /** @var array<string, array{label: string, income: float, expense: float}> $buckets */
+        $buckets = [];
+        $cursor = $rangeStart->copy();
+
+        for ($index = 0; $index < $monthsCount; $index++) {
+            $monthKey = $cursor->format('Y-m');
+            $buckets[$monthKey] = [
+                'label' => $cursor->copy()->locale(app()->getLocale())->translatedFormat('M Y'),
+                'income' => 0.0,
+                'expense' => 0.0,
+            ];
+            $cursor->addMonthNoOverflow();
+        }
+
+        $exchangeService = app(CurrencyExchangeService::class);
+        $ratesToUah = $exchangeService->ratesToUah();
+
+        $rows = Transaction::query()
+            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->where('transactions.user_id', $userId)
+            ->whereIn('transactions.type', ['income', 'expense'])
+            ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
+            ->when(
+                filled($filters['account_id'] ?? null),
+                fn (Builder $query): Builder => $query->whereHas(
+                    'account',
+                    fn (Builder $accountQuery): Builder => $accountQuery
+                        ->whereKey($filters['account_id'])
+                        ->where('user_id', $userId),
+                ),
+            )
+            ->when(
+                filled($filters['category_id'] ?? null),
+                fn (Builder $query): Builder => $query->whereHas(
+                    'category',
+                    fn (Builder $categoryQuery): Builder => $categoryQuery
+                        ->whereKey($filters['category_id'])
+                        ->where('user_id', $userId),
+                ),
+            )
+            ->get([
+                'transactions.type',
+                'transactions.amount',
+                'transactions.happened_at',
+                'accounts.currency as account_currency',
+            ]);
+
+        foreach ($rows as $row) {
+            $monthKey = Carbon::parse($row->happened_at)->format('Y-m');
+
+            if (! isset($buckets[$monthKey])) {
+                continue;
+            }
+
+            $currency = strtoupper((string) ($row->account_currency ?? 'UAH')) ?: 'UAH';
+            $converted = $exchangeService->convert((float) $row->amount, $currency, $baseCurrency, $ratesToUah);
+            $amount = $converted ?? (float) $row->amount;
+
+            if ($row->type === 'income') {
+                $buckets[$monthKey]['income'] = round($buckets[$monthKey]['income'] + $amount, 2);
+            } else {
+                $buckets[$monthKey]['expense'] = round($buckets[$monthKey]['expense'] + $amount, 2);
+            }
+        }
+
+        $labels = [];
+        $incomes = [];
+        $expenses = [];
+        $netValues = [];
+
+        foreach ($buckets as $bucket) {
+            $labels[] = $bucket['label'];
+            $incomes[] = $bucket['income'];
+            $expenses[] = $bucket['expense'];
+            $netValues[] = round($bucket['income'] - $bucket['expense'], 2);
+        }
+
+        return [
+            'datasets' => [
+                [
+                    'label' => __('budget.transaction_types.income')." ({$baseCurrency})",
+                    'data' => $incomes,
+                    'backgroundColor' => 'rgba(22, 163, 74, 0.78)',
+                    'borderColor' => '#16A34A',
+                ],
+                [
+                    'label' => __('budget.transaction_types.expense')." ({$baseCurrency})",
+                    'data' => $expenses,
+                    'backgroundColor' => 'rgba(239, 68, 68, 0.78)',
+                    'borderColor' => '#EF4444',
+                ],
+                [
+                    'type' => 'line',
+                    'label' => __('budget.dashboard.net_cashflow')." ({$baseCurrency})",
+                    'data' => $netValues,
+                    'borderColor' => '#2563EB',
+                    'backgroundColor' => 'rgba(37, 99, 235, 0.14)',
+                    'tension' => 0.3,
+                    'fill' => false,
+                ],
+            ],
+            'labels' => $labels,
+        ];
+    }
+
+    public function getHeading(): ?string
+    {
+        return __('budget.dashboard.cashflow_heading');
+    }
+
+    public function getDescription(): ?string
+    {
+        return __('budget.dashboard.cashflow_description');
+    }
+
+    protected function getType(): string
+    {
+        return 'bar';
+    }
+
+    protected function getOptions(): array
+    {
+        return [
+            'plugins' => [
+                'legend' => [
+                    'position' => 'bottom',
+                ],
+            ],
+        ];
+    }
+
+    public function updatedPageFilters(): void
+    {
+        $this->cachedData = null;
+    }
+}

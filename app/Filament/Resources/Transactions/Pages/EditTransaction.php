@@ -38,6 +38,7 @@ class EditTransaction extends EditRecord
 
             if (($data['type'] ?? $record->type) !== 'transfer') {
                 $data['transfer_destination_account_id'] = null;
+                $data['destination_amount'] = null;
             }
 
             return $data;
@@ -53,6 +54,7 @@ class EditTransaction extends EditRecord
             'external_id',
             'external_payload',
             'amount',
+            'destination_amount',
             'happened_at',
         ]), Arr::only($data, ['category_id', 'note']));
     }

@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'paired_external_id',
     'external_payload',
     'amount',
+    'destination_amount',
     'note',
     'happened_at',
 ])]
@@ -38,6 +39,7 @@ class Transaction extends Model
     {
         return [
             'amount' => 'decimal:2',
+            'destination_amount' => 'decimal:2',
             'happened_at' => 'datetime',
             'external_payload' => 'array',
         ];

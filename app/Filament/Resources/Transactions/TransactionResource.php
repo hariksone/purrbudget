@@ -8,6 +8,7 @@ use App\Filament\Resources\Transactions\Pages\ManageTransactions;
 use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
+use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Transactions\TransactionFilterService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
@@ -66,6 +67,7 @@ class TransactionResource extends Resource
                     ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
                     ->searchable()
                     ->preload()
+                    ->live()
                     ->required(),
                 Select::make('transfer_destination_account_id')
                     ->label(__('budget.transactions.destination_account'))
@@ -79,6 +81,7 @@ class TransactionResource extends Resource
                     ->different('account_id')
                     ->searchable()
                     ->preload()
+                    ->live()
                     ->required(fn (Get $get): bool => $get('type') === 'transfer')
                     ->hidden(fn (Get $get): bool => $get('type') !== 'transfer'),
                 Select::make('category_id')
@@ -98,7 +101,17 @@ class TransactionResource extends Resource
                     ->numeric()
                     ->minValue(0.01)
                     ->rule('gt:0')
+                    ->live(onBlur: true)
                     ->required(),
+                TextInput::make('destination_amount')
+                    ->label(__('budget.transactions.destination_amount'))
+                    ->helperText(fn (Get $get): ?string => static::crossCurrencyHint($get))
+                    ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
+                    ->numeric()
+                    ->minValue(0.01)
+                    ->rule('gt:0')
+                    ->required(fn (Get $get): bool => static::isCrossCurrencyTransfer($get))
+                    ->visible(fn (Get $get): bool => static::isCrossCurrencyTransfer($get)),
                 DateTimePicker::make('happened_at')
                     ->label(__('budget.common.date'))
                     ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
@@ -293,7 +306,16 @@ class TransactionResource extends Resource
         ];
 
         if ($transaction->type === 'transfer') {
-            $parts[] = '→ '.($transaction->transferDestinationAccount?->name ?? __('budget.common.not_specified'));
+            $destinationLabel = '→ '.($transaction->transferDestinationAccount?->name ?? __('budget.common.not_specified'));
+
+            if ($transaction->destination_amount !== null) {
+                $destinationLabel .= ' (+'.MoneyFormatter::format(
+                    $transaction->destination_amount,
+                    $transaction->transferDestinationAccount?->currency,
+                ).')';
+            }
+
+            $parts[] = $destinationLabel;
         } else {
             $parts[] = $transaction->category?->display_name ?? __('budget.categories.without_category');
         }
@@ -317,5 +339,62 @@ class TransactionResource extends Resource
         }
 
         return ($transaction->account?->sync_source ?? $transaction->account()->value('sync_source')) === 'monobank';
+    }
+
+    public static function isCrossCurrencyTransfer(Get $get): bool
+    {
+        if ($get('type') !== 'transfer') {
+            return false;
+        }
+
+        $sourceId = $get('account_id');
+        $destinationId = $get('transfer_destination_account_id');
+
+        if (blank($sourceId) || blank($destinationId) || (int) $sourceId === (int) $destinationId) {
+            return false;
+        }
+
+        $currencies = Account::query()
+            ->where('user_id', auth()->id())
+            ->whereIn('id', [(int) $sourceId, (int) $destinationId])
+            ->pluck('currency', 'id');
+
+        $sourceCurrency = strtoupper((string) ($currencies[(int) $sourceId] ?? ''));
+        $destinationCurrency = strtoupper((string) ($currencies[(int) $destinationId] ?? ''));
+
+        return $sourceCurrency !== '' && $destinationCurrency !== '' && $sourceCurrency !== $destinationCurrency;
+    }
+
+    protected static function crossCurrencyHint(Get $get): ?string
+    {
+        if (! static::isCrossCurrencyTransfer($get)) {
+            return null;
+        }
+
+        $sourceId = (int) $get('account_id');
+        $destinationId = (int) $get('transfer_destination_account_id');
+        $amount = (float) ($get('amount') ?? 0);
+
+        $currencies = Account::query()
+            ->where('user_id', auth()->id())
+            ->whereIn('id', [$sourceId, $destinationId])
+            ->pluck('currency', 'id');
+
+        $sourceCurrency = strtoupper((string) ($currencies[$sourceId] ?? 'UAH'));
+        $destinationCurrency = strtoupper((string) ($currencies[$destinationId] ?? 'UAH'));
+
+        if ($amount <= 0) {
+            return __('budget.transactions.destination_amount_help', ['currency' => $destinationCurrency]);
+        }
+
+        $estimated = app(CurrencyExchangeService::class)->convert($amount, $sourceCurrency, $destinationCurrency);
+
+        if ($estimated === null) {
+            return __('budget.transactions.destination_amount_help', ['currency' => $destinationCurrency]);
+        }
+
+        return __('budget.transactions.destination_amount_estimated', [
+            'amount' => MoneyFormatter::format($estimated, $destinationCurrency),
+        ]);
     }
 }

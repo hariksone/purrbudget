@@ -37,6 +37,24 @@ class MonobankClient
             ->json();
     }
 
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function currencyRates(): array
+    {
+        return Cache::remember(
+            'monobank:bank-currency',
+            now()->addMinutes(5),
+            fn (): array => Http::baseUrl(config('services.monobank.base_url'))
+                ->acceptJson()
+                ->connectTimeout(5)
+                ->timeout(15)
+                ->get('/bank/currency')
+                ->throw()
+                ->json(),
+        );
+    }
+
     private function request(string $token): PendingRequest
     {
         return Http::baseUrl(config('services.monobank.base_url'))
