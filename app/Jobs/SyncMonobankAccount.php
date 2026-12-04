@@ -4,6 +4,7 @@ namespace App\Jobs;
 
 use App\Models\Account;
 use App\Services\Monobank\MonobankSyncService;
+use App\Services\Reports\NotificationDispatchService;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Queue\Queueable;
@@ -51,5 +52,14 @@ class SyncMonobankAccount implements ShouldBeUnique, ShouldQueue
             'account_id' => $this->accountId,
             'exception' => $exception?->getMessage(),
         ]);
+
+        $account = Account::query()->with('user')->find($this->accountId);
+
+        if ($account instanceof Account) {
+            app(NotificationDispatchService::class)->notifyMonobankSyncFailure(
+                $account,
+                $exception?->getMessage(),
+            );
+        }
     }
 }

@@ -2,10 +2,21 @@
 
 namespace App\Filament\Pages\Auth;
 
+use App\Models\Account;
+use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Reports\NotificationDispatchService;
+use App\Services\Telegram\TelegramAuthService;
+use Filament\Actions\Action;
 use Filament\Auth\Pages\EditProfile as BaseEditProfile;
+use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\Toggle;
+use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Exists;
 
 class EditProfile extends BaseEditProfile
 {
@@ -25,6 +36,138 @@ class EditProfile extends BaseEditProfile
                 $this->getPasswordFormComponent(),
                 $this->getPasswordConfirmationFormComponent(),
                 $this->getCurrentPasswordFormComponent(),
+                Section::make(__('budget.profile.notifications_section'))
+                    ->description(__('budget.profile.notifications_section_help'))
+                    ->schema([
+                        Placeholder::make('telegram_status')
+                            ->label(__('budget.telegram.connection_status'))
+                            ->content(function (): string {
+                                $user = $this->getUser();
+
+                                if (! $user instanceof User || ! $user->hasTelegramLinked()) {
+                                    return __('budget.telegram.status_not_connected');
+                                }
+
+                                $identity = filled($user->telegram_username)
+                                    ? "@{$user->telegram_username}"
+                                    : "#{$user->telegram_id}";
+
+                                return __('budget.telegram.status_connected', ['identity' => $identity]);
+                            }),
+                        Select::make('telegram_default_account_id')
+                            ->label(__('budget.telegram.default_account'))
+                            ->helperText(__('budget.telegram.default_account_help'))
+                            ->options(fn (): array => Account::query()
+                                ->where('user_id', auth()->id())
+                                ->where('is_archived', false)
+                                ->orderBy('name')
+                                ->pluck('name', 'id')
+                                ->all())
+                            ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
+                            ->searchable()
+                            ->preload(),
+                        Select::make('report_frequency')
+                            ->label(__('budget.reports.frequency'))
+                            ->options([
+                                'weekly' => __('budget.reports.frequencies.weekly'),
+                                'monthly' => __('budget.reports.frequencies.monthly'),
+                            ])
+                            ->formatStateUsing(fn (?string $state): string => in_array($state, ['weekly', 'monthly'], true) ? $state : 'weekly')
+                            ->default('weekly')
+                            ->in(['weekly', 'monthly'])
+                            ->required(),
+                        Toggle::make('email_reports_enabled')
+                            ->label(__('budget.reports.email_enabled')),
+                        Toggle::make('telegram_reports_enabled')
+                            ->label(__('budget.reports.telegram_enabled')),
+                        Toggle::make('notify_budget_alerts')
+                            ->label(__('budget.reports.budget_alerts_enabled')),
+                        Toggle::make('notify_monobank_failures')
+                            ->label(__('budget.reports.monobank_failures_enabled')),
+                    ]),
             ]);
+    }
+
+    protected function getHeaderActions(): array
+    {
+        return [
+            Action::make('connectTelegram')
+                ->label(__('budget.telegram.connect_action'))
+                ->icon('heroicon-o-paper-airplane')
+                ->color('info')
+                ->visible(function (): bool {
+                    $user = $this->getUser();
+
+                    return $user instanceof User
+                        && ! $user->hasTelegramLinked()
+                        && filled(config('services.telegram.bot_username'));
+                })
+                ->url(function (): ?string {
+                    $user = $this->getUser();
+
+                    return $user instanceof User
+                        ? app(TelegramAuthService::class)->createDeepLinkUrl($user)
+                        : null;
+                })
+                ->openUrlInNewTab(),
+            Action::make('unlinkTelegram')
+                ->label(__('budget.telegram.unlink_action'))
+                ->icon('heroicon-o-link-slash')
+                ->color('danger')
+                ->requiresConfirmation()
+                ->visible(function (): bool {
+                    $user = $this->getUser();
+
+                    return $user instanceof User && $user->hasTelegramLinked();
+                })
+                ->action(function (): void {
+                    $user = $this->getUser();
+
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    $user->forceFill([
+                        'telegram_id' => null,
+                        'telegram_username' => null,
+                        'telegram_chat_id' => null,
+                        'telegram_linked_at' => null,
+                        'telegram_reports_enabled' => false,
+                    ])->save();
+
+                    Notification::make()
+                        ->title(__('budget.telegram.unlinked_title'))
+                        ->success()
+                        ->send();
+                }),
+            Action::make('sendReportNow')
+                ->label(__('budget.reports.send_now_action'))
+                ->icon('heroicon-o-envelope')
+                ->color('gray')
+                ->action(function (NotificationDispatchService $dispatchService): void {
+                    $user = $this->getUser();
+
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    $result = $dispatchService->sendReportToUser($user, force: true);
+
+                    if (! $result['email'] && ! $result['telegram']) {
+                        Notification::make()
+                            ->title(__('budget.reports.send_nothing_title'))
+                            ->body(__('budget.reports.send_nothing_body'))
+                            ->warning()
+                            ->send();
+
+                        return;
+                    }
+
+                    Notification::make()
+                        ->title(__('budget.reports.send_now_success'))
+                        ->success()
+                        ->send();
+                }),
+        ];
     }
 }

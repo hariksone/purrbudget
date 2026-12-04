@@ -62,6 +62,11 @@ class AppPanelProvider extends PanelProvider
                 fn (): string => view('filament.auth.language-switcher')->render(),
                 scopes: Login::class,
             )
+            ->renderHook(
+                PanelsRenderHook::AUTH_LOGIN_FORM_AFTER,
+                fn (): string => view('filament.auth.telegram-login')->render(),
+                scopes: Login::class,
+            )
             ->colors([
                 'primary' => '#4d7c3f',
             ])
