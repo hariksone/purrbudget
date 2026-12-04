@@ -12,6 +12,7 @@ use App\Services\Family\FamilyAccessService;
 use App\Services\Transactions\TransactionFilterService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
+use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
@@ -22,6 +23,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
+use Filament\Support\Facades\FilamentTimezone;
 use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\Indicator;
@@ -140,7 +142,7 @@ class TransactionResource extends Resource
                 DateTimePicker::make('happened_at')
                     ->label(__('budget.common.date'))
                     ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
-                    ->default(now())
+                    ->default(fn () => now())
                     ->required(),
                 Textarea::make('note')
                     ->label(__('budget.common.note'))
@@ -230,14 +232,24 @@ class TransactionResource extends Resource
                             ->label(__('budget.dashboard.date_to')),
                     ])
                     ->query(function (Builder $query, array $data): Builder {
+                        $timezone = FilamentTimezone::get();
+
                         return $query
                             ->when(
                                 filled($data['date_from'] ?? null),
-                                fn (Builder $dateQuery): Builder => $dateQuery->whereDate('transactions.happened_at', '>=', $data['date_from']),
+                                fn (Builder $dateQuery): Builder => $dateQuery->where(
+                                    'transactions.happened_at',
+                                    '>=',
+                                    Carbon::parse((string) $data['date_from'], $timezone)->startOfDay()->utc(),
+                                ),
                             )
                             ->when(
                                 filled($data['date_to'] ?? null),
-                                fn (Builder $dateQuery): Builder => $dateQuery->whereDate('transactions.happened_at', '<=', $data['date_to']),
+                                fn (Builder $dateQuery): Builder => $dateQuery->where(
+                                    'transactions.happened_at',
+                                    '<=',
+                                    Carbon::parse((string) $data['date_to'], $timezone)->endOfDay()->utc(),
+                                ),
                             );
                     })
                     ->indicateUsing(function (array $data): array {
@@ -258,7 +270,28 @@ class TransactionResource extends Resource
             ])
             ->defaultGroup(
                 Group::make('happened_at')
-                    ->date()
+                    ->getKeyFromRecordUsing(fn (Transaction $record): string => $record->happened_at
+                        ->copy()
+                        ->timezone(FilamentTimezone::get())
+                        ->toDateString())
+                    ->getTitleFromRecordUsing(function (Transaction $record): string {
+                        $timezone = FilamentTimezone::get();
+                        $date = $record->happened_at->copy()->timezone($timezone);
+                        $today = now($timezone);
+                        $dateLabel = $date->year !== $today->year
+                            ? $date->translatedFormat('j M Y')
+                            : $date->translatedFormat('j M');
+
+                        if ($date->isSameDay($today)) {
+                            return __('budget.common.today').' · '.$dateLabel;
+                        }
+
+                        if ($date->isSameDay($today->copy()->subDay())) {
+                            return __('budget.common.yesterday').' · '.$dateLabel;
+                        }
+
+                        return mb_ucfirst($date->translatedFormat('l')).' · '.$dateLabel;
+                    })
                     ->orderQueryUsing(fn (Builder $query): Builder => $query->orderByDesc('happened_at'))
             )
             ->recordActions([
@@ -350,7 +383,7 @@ class TransactionResource extends Resource
     protected static function formatTimelineContent(Transaction $transaction): string
     {
         $parts = [
-            $transaction->happened_at->format('H:i'),
+            $transaction->happened_at->copy()->timezone(FilamentTimezone::get())->format('H:i'),
             $transaction->account?->name ?? __('budget.transactions.without_account'),
         ];
 

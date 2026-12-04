@@ -448,7 +448,10 @@ class TelegramBotService
 
     private function handleReportCommand(User $user, string $chatId): void
     {
-        $summary = $this->budgetReportService->buildSummary($user, now()->startOfMonth(), now()->endOfDay());
+        $timezone = $user->preferredTimezone();
+        $from = now($timezone)->startOfMonth()->utc();
+        $to = now($timezone)->endOfDay()->utc();
+        $summary = $this->budgetReportService->buildSummary($user, $from, $to);
         $this->telegramClient->sendMessage($chatId, $this->budgetReportService->formatTelegramMessage($summary));
     }
 

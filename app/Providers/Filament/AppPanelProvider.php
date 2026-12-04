@@ -11,6 +11,7 @@ use App\Filament\Widgets\CashflowTrendChart;
 use App\Filament\Widgets\ExpensesByCategoryChart;
 use App\Filament\Widgets\SavingsGoalsOverview;
 use App\Filament\Widgets\UpcomingRecurringWidget;
+use App\Models\User;
 use Filament\Auth\Pages\Login;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -21,6 +22,7 @@ use Filament\PanelProvider;
 use Filament\Support\Assets\Css;
 use Filament\Support\Colors\Color;
 use Filament\Support\Facades\FilamentAsset;
+use Filament\Support\Facades\FilamentTimezone;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
 use Illuminate\Cookie\Middleware\EncryptCookies;
@@ -45,6 +47,14 @@ class AppPanelProvider extends PanelProvider
         FilamentAsset::register([
             Css::make('custom-stylesheet', $customStylesheetPath),
         ]);
+
+        FilamentTimezone::set(function (): string {
+            $user = auth()->user();
+
+            return $user instanceof User
+                ? $user->preferredTimezone()
+                : User::DEFAULT_TIMEZONE;
+        });
 
         return $panel
             ->default()

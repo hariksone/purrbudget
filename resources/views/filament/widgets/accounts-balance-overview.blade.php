@@ -299,7 +299,7 @@
                                         <div class="mur-accounts-widget__sync-status">
                                             @if ($account->last_synced_at)
                                                 <span class="mur-accounts-widget__sync-state">
-                                                    <span>{{ __('budget.accounts.last_synced_at', ['time' => $account->last_synced_at->format('d.m.Y H:i')]) }}</span>
+                                                    <span>{{ __('budget.accounts.last_synced_at', ['time' => $account->last_synced_at->copy()->timezone(\Filament\Support\Facades\FilamentTimezone::get())->format('d.m.Y H:i')]) }}</span>
                                                     @if ((int) $account->user_id === (int) auth()->id())
                                                         <button
                                                             type="button"

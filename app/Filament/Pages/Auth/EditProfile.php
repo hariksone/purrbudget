@@ -8,6 +8,7 @@ use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Reports\NotificationDispatchService;
 use App\Services\Telegram\TelegramAuthService;
 use App\Services\Users\DeleteUserAccountService;
+use DateTimeZone;
 use Filament\Actions\Action;
 use Filament\Auth\Pages\EditProfile as BaseEditProfile;
 use Filament\Facades\Filament;
@@ -49,6 +50,15 @@ class EditProfile extends BaseEditProfile
                         ?? 'uk')
                     ->default(fn (): string => User::normalizeLocale(app()->getLocale()) ?? 'uk')
                     ->in(array_keys(User::supportedLocales()))
+                    ->required(),
+                Select::make('timezone')
+                    ->label(__('budget.profile.timezone'))
+                    ->helperText(__('budget.profile.timezone_help'))
+                    ->options(fn (): array => User::supportedTimezones())
+                    ->formatStateUsing(fn (?string $state): string => User::normalizeTimezone($state) ?? User::DEFAULT_TIMEZONE)
+                    ->default(User::DEFAULT_TIMEZONE)
+                    ->in(DateTimeZone::listIdentifiers())
+                    ->searchable()
                     ->required(),
                 Select::make('base_currency')
                     ->label(__('budget.profile.base_currency'))

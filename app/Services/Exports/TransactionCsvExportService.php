@@ -29,7 +29,9 @@ class TransactionCsvExportService
      */
     public function download(User $user, array $filters = []): StreamedResponse
     {
-        return response()->streamDownload(function () use ($user, $filters): void {
+        $timezone = $user->preferredTimezone();
+
+        return response()->streamDownload(function () use ($user, $filters, $timezone): void {
             $stream = fopen('php://output', 'wb');
 
             fwrite($stream, "\xEF\xBB\xBF");
@@ -46,9 +48,11 @@ class TransactionCsvExportService
             ], ';');
 
             foreach ($this->transactionsQuery($user, $filters)->lazyById(200) as $transaction) {
+                $happenedAt = $transaction->happened_at->copy()->timezone($timezone);
+
                 fputcsv($stream, [
-                    $transaction->happened_at->toDateString(),
-                    $transaction->happened_at->format('H:i'),
+                    $happenedAt->toDateString(),
+                    $happenedAt->format('H:i'),
                     __('budget.transaction_types.'.$transaction->type),
                     number_format((float) $transaction->amount, 2, '.', ''),
                     $transaction->account?->currency ?? 'UAH',
@@ -60,7 +64,7 @@ class TransactionCsvExportService
             }
 
             fclose($stream);
-        }, 'purrbudget-transactions-'.now()->format('Y-m-d_H-i-s').'.csv', [
+        }, 'purrbudget-transactions-'.now($timezone)->format('Y-m-d_H-i-s').'.csv', [
             'Content-Type' => 'text/csv; charset=UTF-8',
         ]);
     }

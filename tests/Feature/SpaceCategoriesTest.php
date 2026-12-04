@@ -206,7 +206,7 @@ test('account balance widget shows Monobank synchronization status', function ()
     $this->actingAs($user);
 
     Livewire::test(AccountsBalanceOverview::class)
-        ->assertSee(__('budget.accounts.last_synced_at', ['time' => '12.08.2026 14:30']))
+        ->assertSee(__('budget.accounts.last_synced_at', ['time' => '12.08.2026 17:30']))
         ->assertSee(__('budget.accounts.sync_api_unavailable'))
         ->assertSeeHtml('aria-label="'.__('budget.accounts.sync_action').'"');
 });

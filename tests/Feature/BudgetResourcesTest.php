@@ -62,17 +62,19 @@ test('transaction timeline shows the transaction time', function () {
         'name' => 'Cash',
     ]);
 
+    $happenedAt = now()->setTime(14, 30);
+
     Transaction::factory()->create([
         'user_id' => $user->id,
         'account_id' => $account->id,
         'created_by' => $user->id,
-        'happened_at' => now()->setTime(14, 30),
+        'happened_at' => $happenedAt,
     ]);
 
     $this->actingAs($user)
         ->get('/transactions')
         ->assertSuccessful()
-        ->assertSee('14:30');
+        ->assertSee($happenedAt->copy()->timezone($user->preferredTimezone())->format('H:i'));
 });
 
 test('authenticated user sees only own accounts categories and transactions', function () {

@@ -4,6 +4,8 @@ namespace App\Models;
 
 use App\Services\Categories\UserCategoryService;
 use Database\Factories\UserFactory;
+use DateTimeImmutable;
+use DateTimeZone;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
 use Illuminate\Contracts\Translation\HasLocalePreference;
@@ -22,6 +24,7 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
     'name',
     'email',
     'locale',
+    'timezone',
     'phone',
     'password',
     'base_currency',
@@ -43,6 +46,8 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, PasskeyAuthenticatable;
 
+    public const DEFAULT_TIMEZONE = 'Europe/Kyiv';
+
     /**
      * @return array<string, string>
      */
@@ -59,6 +64,59 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
         $normalized = strtolower(substr(trim((string) $locale), 0, 2));
 
         return array_key_exists($normalized, self::supportedLocales())
+            ? $normalized
+            : null;
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public static function supportedTimezones(): array
+    {
+        $now = new DateTimeImmutable('now', new DateTimeZone('UTC'));
+        $identifiers = DateTimeZone::listIdentifiers();
+
+        usort($identifiers, static function (string $a, string $b): int {
+            if ($a === self::DEFAULT_TIMEZONE) {
+                return -1;
+            }
+
+            if ($b === self::DEFAULT_TIMEZONE) {
+                return 1;
+            }
+
+            return strcmp($a, $b);
+        });
+
+        $options = [];
+
+        foreach ($identifiers as $identifier) {
+            $offsetSeconds = (new DateTimeZone($identifier))->getOffset($now);
+            $sign = $offsetSeconds >= 0 ? '+' : '-';
+            $absSeconds = abs($offsetSeconds);
+            $hours = intdiv($absSeconds, 3600);
+            $minutes = intdiv($absSeconds % 3600, 60);
+            $offsetLabel = sprintf('UTC%s%02d:%02d', $sign, $hours, $minutes);
+
+            $options[$identifier] = "{$identifier} ({$offsetLabel})";
+        }
+
+        return $options;
+    }
+
+    public static function normalizeTimezone(?string $timezone): ?string
+    {
+        $normalized = trim((string) $timezone);
+
+        if ($normalized === '') {
+            return null;
+        }
+
+        if ($normalized === 'Europe/Kiev') {
+            $normalized = self::DEFAULT_TIMEZONE;
+        }
+
+        return in_array($normalized, DateTimeZone::listIdentifiers(), true)
             ? $normalized
             : null;
     }
@@ -140,6 +198,11 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
         return self::normalizeLocale($this->locale)
             ?? self::normalizeLocale((string) config('app.locale', 'uk'))
             ?? 'uk';
+    }
+
+    public function preferredTimezone(): string
+    {
+        return self::normalizeTimezone($this->timezone) ?? self::DEFAULT_TIMEZONE;
     }
 
     protected function casts(): array

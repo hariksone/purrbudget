@@ -132,9 +132,11 @@ class BudgetReportService
             ->pluck('name')
             ->all();
 
+        $timezone = $user->preferredTimezone();
+
         return [
-            'period_from' => $from->format('d.m.Y'),
-            'period_to' => $to->format('d.m.Y'),
+            'period_from' => $from->copy()->timezone($timezone)->format('d.m.Y'),
+            'period_to' => $to->copy()->timezone($timezone)->format('d.m.Y'),
             'base_currency' => $baseCurrency,
             'income_primary' => $incomeFormatted['primary'],
             'income_secondary' => $incomeFormatted['secondary'],

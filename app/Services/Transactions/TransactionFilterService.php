@@ -129,16 +129,20 @@ class TransactionFilterService
                 ->where('transactions.type', '!=', 'transfer');
         }
 
+        $timezone = $user instanceof User
+            ? $user->preferredTimezone()
+            : (auth()->user() instanceof User ? auth()->user()->preferredTimezone() : User::DEFAULT_TIMEZONE);
+
         $dateFrom = $this->normalizeDate($filters['date_from'] ?? null);
 
         if ($dateFrom !== null) {
-            $query->whereDate('transactions.happened_at', '>=', $dateFrom);
+            $query->where('transactions.happened_at', '>=', Carbon::parse($dateFrom, $timezone)->startOfDay()->utc());
         }
 
         $dateTo = $this->normalizeDate($filters['date_to'] ?? null);
 
         if ($dateTo !== null) {
-            $query->whereDate('transactions.happened_at', '<=', $dateTo);
+            $query->where('transactions.happened_at', '<=', Carbon::parse($dateTo, $timezone)->endOfDay()->utc());
         }
 
         return $query;

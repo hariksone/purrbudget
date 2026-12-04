@@ -48,7 +48,7 @@ test('users can download their transactions as an Excel-compatible CSV', functio
         'type' => 'expense',
         'amount' => 45.6,
         'note' => '=SUM(A1:A2)',
-        'happened_at' => now()->setTime(14, 30),
+        'happened_at' => '2026-12-04 14:30:00',
     ]);
     Transaction::factory()->create([
         'user_id' => $otherUser->id,
@@ -66,8 +66,8 @@ test('users can download their transactions as an Excel-compatible CSV', functio
 
     expect($content)
         ->toContain("\xEF\xBB\xBF")
-        ->toContain('2026')
-        ->toContain('14:30')
+        ->toContain('2026-12-04')
+        ->toContain('16:30')
         ->toContain('45.60')
         ->toContain('EUR')
         ->toContain('Main card')

@@ -28,8 +28,10 @@
         default => $categoryLabel,
     };
 
+    $timezone = \Filament\Support\Facades\FilamentTimezone::get();
+
     $metaParts = [
-        $record->happened_at->format('H:i'),
+        $record->happened_at->copy()->timezone($timezone)->format('H:i'),
         $record->account?->name ?? __('budget.transactions.without_account'),
     ];
 

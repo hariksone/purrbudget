@@ -135,7 +135,7 @@
                                 @elseif ($member->user?->hasDeliverableEmail())
                                     {{ $member->user->email }} ·
                                 @endif
-                                {{ __('budget.family.joined_at', ['date' => $member->joined_at->format('d.m.Y')]) }}
+                                {{ __('budget.family.joined_at', ['date' => $member->joined_at->copy()->timezone(\Filament\Support\Facades\FilamentTimezone::get())->format('d.m.Y')]) }}
                             </div>
                         </div>
 
@@ -191,7 +191,7 @@
                                             {{ __('budget.family.roles.'.$invitation->role) }}
                                         </span>
                                         <span style="font-size: 12px; color: #78716c">
-                                            {{ __('budget.family.expires_at', ['date' => $invitation->expires_at->format('d.m.Y H:i')]) }}
+                                            {{ __('budget.family.expires_at', ['date' => $invitation->expires_at->copy()->timezone(\Filament\Support\Facades\FilamentTimezone::get())->format('d.m.Y H:i')]) }}
                                         </span>
                                     </div>
                                     <div class="mur-family-link">{{ $inviteUrl }}</div>

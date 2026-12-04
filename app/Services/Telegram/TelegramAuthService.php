@@ -243,6 +243,7 @@ class TelegramAuthService
             'name' => $fullName,
             'email' => "tg_{$telegramId}@telegram.purrbudget.local",
             'locale' => $locale,
+            'timezone' => User::DEFAULT_TIMEZONE,
             'phone' => $phoneAvailable ? $phone : null,
             'password' => Str::password(32),
             'base_currency' => 'UAH',
