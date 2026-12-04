@@ -7,10 +7,13 @@ use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Reports\NotificationDispatchService;
 use App\Services\Telegram\TelegramAuthService;
+use App\Services\Users\DeleteUserAccountService;
 use Filament\Actions\Action;
 use Filament\Auth\Pages\EditProfile as BaseEditProfile;
+use Filament\Facades\Filament;
 use Filament\Forms\Components\Placeholder;
 use Filament\Forms\Components\Select;
+use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Section;
@@ -26,6 +29,11 @@ class EditProfile extends BaseEditProfile
             ->components([
                 $this->getNameFormComponent(),
                 $this->getEmailFormComponent(),
+                TextInput::make('phone')
+                    ->label(__('budget.profile.phone'))
+                    ->tel()
+                    ->maxLength(32)
+                    ->unique(ignoreRecord: true),
                 Select::make('base_currency')
                     ->label(__('budget.profile.base_currency'))
                     ->helperText(__('budget.profile.base_currency_help'))
@@ -167,6 +175,57 @@ class EditProfile extends BaseEditProfile
                         ->title(__('budget.reports.send_now_success'))
                         ->success()
                         ->send();
+                }),
+            Action::make('deleteAccount')
+                ->label(__('budget.profile.delete_account_action'))
+                ->icon('heroicon-o-trash')
+                ->color('danger')
+                ->requiresConfirmation()
+                ->modalHeading(__('budget.profile.delete_account_heading'))
+                ->modalDescription(__('budget.profile.delete_account_description'))
+                ->modalSubmitActionLabel(__('budget.profile.delete_account_confirm'))
+                ->schema(function (): array {
+                    $user = $this->getUser();
+
+                    if ($user instanceof User && $user->hasDeliverableEmail()) {
+                        return [
+                            TextInput::make('current_password')
+                                ->label(__('budget.profile.delete_account_password'))
+                                ->password()
+                                ->revealable()
+                                ->currentPassword(guard: Filament::getAuthGuard())
+                                ->required(),
+                        ];
+                    }
+
+                    return [
+                        TextInput::make('confirmation')
+                            ->label(__('budget.profile.delete_account_phrase_label'))
+                            ->helperText(__('budget.profile.delete_account_phrase_help'))
+                            ->placeholder('DELETE')
+                            ->in(['DELETE'])
+                            ->required(),
+                    ];
+                })
+                ->action(function (DeleteUserAccountService $deleteUserAccountService): void {
+                    $user = $this->getUser();
+
+                    if (! $user instanceof User) {
+                        return;
+                    }
+
+                    Filament::auth()->logout();
+                    session()->invalidate();
+                    session()->regenerateToken();
+
+                    $deleteUserAccountService->delete($user);
+
+                    Notification::make()
+                        ->title(__('budget.profile.delete_account_success'))
+                        ->success()
+                        ->send();
+
+                    $this->redirect(Filament::getLoginUrl() ?? '/login', navigate: false);
                 }),
         ];
     }

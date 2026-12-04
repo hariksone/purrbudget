@@ -4,50 +4,111 @@ namespace App\Http\Controllers;
 
 use App\Models\User;
 use App\Services\Telegram\TelegramAuthService;
-use Filament\Notifications\Notification;
-use Illuminate\Http\RedirectResponse;
+use App\Services\Telegram\TelegramBotService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Throwable;
 
 class TelegramAuthController extends Controller
 {
-    public function callback(Request $request, TelegramAuthService $telegramAuthService): RedirectResponse
+    public function start(Request $request, TelegramAuthService $telegramAuthService): JsonResponse
     {
-        $payload = $request->query();
+        $challenge = $telegramAuthService->createLoginChallenge();
 
-        if (! $telegramAuthService->verifyPayload($payload)) {
-            Notification::make()
-                ->title(__('budget.telegram.auth_failed_title'))
-                ->body(__('budget.telegram.auth_failed_body'))
-                ->danger()
-                ->send();
-
-            return redirect($request->user() instanceof User ? '/profile' : '/login');
+        if ($challenge === null) {
+            return response()->json([
+                'message' => __('budget.telegram.not_configured'),
+            ], 503);
         }
 
-        $currentUser = $request->user();
+        $request->session()->put('telegram_login', [
+            'token' => $challenge['token'],
+            'verifier' => $challenge['verifier'],
+        ]);
 
-        if ($currentUser instanceof User) {
-            $linked = $telegramAuthService->linkToUser($currentUser, $payload);
+        return response()->json([
+            'url' => $challenge['url'],
+            'status' => 'pending',
+        ]);
+    }
 
-            Notification::make()
-                ->title($linked
-                    ? __('budget.telegram.linked_success_title')
-                    : __('budget.telegram.already_linked_title'))
-                ->body($linked
-                    ? __('budget.telegram.linked_success_body')
-                    : __('budget.telegram.already_linked_body'))
-                ->status($linked ? 'success' : 'danger')
-                ->send();
-
-            return redirect('/profile');
+    public function status(
+        Request $request,
+        TelegramAuthService $telegramAuthService,
+        TelegramBotService $telegramBotService,
+    ): JsonResponse {
+        if ($request->user() instanceof User) {
+            return response()->json([
+                'status' => 'authenticated',
+                'redirect' => url('/'),
+            ]);
         }
 
-        $user = $telegramAuthService->authenticateOrRegister($payload);
+        $sessionChallenge = $request->session()->get('telegram_login');
 
-        Auth::login($user, remember: true);
-        $request->session()->regenerate();
+        if (
+            ! is_array($sessionChallenge)
+            || ! is_string($sessionChallenge['token'] ?? null)
+            || ! is_string($sessionChallenge['verifier'] ?? null)
+        ) {
+            return response()->json([
+                'status' => 'expired',
+            ]);
+        }
 
-        return redirect('/');
+        $result = $telegramAuthService->checkLoginChallenge(
+            $sessionChallenge['token'],
+            $sessionChallenge['verifier'],
+        );
+
+        if ($result['status'] === 'pending' && $this->shouldAutoPollLocally()) {
+            try {
+                $telegramBotService->pollUpdates(timeout: 0, autoDeleteWebhookOnConflict: true);
+
+                $result = $telegramAuthService->checkLoginChallenge(
+                    $sessionChallenge['token'],
+                    $sessionChallenge['verifier'],
+                );
+            } catch (Throwable $exception) {
+                report($exception);
+            }
+        }
+
+        if ($result['status'] === 'pending') {
+            return response()->json([
+                'status' => 'pending',
+            ]);
+        }
+
+        $request->session()->forget('telegram_login');
+
+        if ($result['status'] === 'approved' && $result['user'] instanceof User) {
+            Auth::login($result['user'], remember: true);
+            $request->session()->regenerate();
+
+            return response()->json([
+                'status' => 'authenticated',
+                'redirect' => url('/'),
+            ]);
+        }
+
+        return response()->json([
+            'status' => 'expired',
+        ]);
+    }
+
+    private function shouldAutoPollLocally(): bool
+    {
+        if (! app()->isLocal()) {
+            return false;
+        }
+
+        $host = strtolower((string) parse_url((string) config('app.url'), PHP_URL_HOST));
+
+        return $host === 'localhost'
+            || $host === '127.0.0.1'
+            || str_ends_with($host, '.test')
+            || str_ends_with($host, '.local');
     }
 }

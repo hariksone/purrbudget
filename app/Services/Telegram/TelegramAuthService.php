@@ -8,63 +8,143 @@ use Illuminate\Support\Str;
 
 class TelegramAuthService
 {
-    private const MAX_AUTH_AGE_SECONDS = 86400;
+    private const LOGIN_TTL_MINUTES = 10;
+
+    private const LINK_TTL_MINUTES = 15;
 
     /**
-     * @var list<string>
+     * @return array{token: string, verifier: string, url: string}|null
      */
-    private const ALLOWED_FIELDS = [
-        'auth_date',
-        'first_name',
-        'id',
-        'last_name',
-        'photo_url',
-        'username',
-    ];
-
-    /**
-     * @param  array<string, mixed>  $payload
-     */
-    public function verifyPayload(array $payload): bool
+    public function createLoginChallenge(): ?array
     {
-        $botToken = (string) config('services.telegram.bot_token');
+        $botUsername = $this->botUsername();
 
-        if ($botToken === '') {
-            return false;
+        if ($botUsername === '') {
+            return null;
         }
 
-        $hash = $payload['hash'] ?? null;
-        $telegramId = $payload['id'] ?? null;
-        $authDate = $payload['auth_date'] ?? null;
+        $token = Str::random(32);
+        $verifier = Str::random(32);
 
-        if (! is_string($hash) || $hash === '' || ! is_numeric($telegramId) || ! is_numeric($authDate)) {
-            return false;
+        Cache::put($this->loginCacheKey($token), [
+            'status' => 'pending',
+            'verifier_hash' => hash('sha256', $verifier),
+            'user_id' => null,
+        ], now()->addMinutes(self::LOGIN_TTL_MINUTES));
+
+        return [
+            'token' => $token,
+            'verifier' => $verifier,
+            'url' => "https://t.me/{$botUsername}?start=login_{$token}",
+        ];
+    }
+
+    public function hasPendingLoginChallenge(string $token): bool
+    {
+        $entry = Cache::get($this->loginCacheKey($token));
+
+        return is_array($entry) && ($entry['status'] ?? null) === 'pending';
+    }
+
+    public function findRegisteredUserByTelegramId(string $telegramId): ?User
+    {
+        return User::query()
+            ->where('telegram_id', $telegramId)
+            ->first();
+    }
+
+    /**
+     * @param  array<string, mixed>  $context
+     */
+    public function storePendingPhoneRegistration(string $telegramId, array $context): void
+    {
+        Cache::put(
+            $this->pendingContactCacheKey($telegramId),
+            $context,
+            now()->addMinutes(self::LOGIN_TTL_MINUTES),
+        );
+    }
+
+    /**
+     * @return array<string, mixed>|null
+     */
+    public function pullPendingPhoneRegistration(string $telegramId): ?array
+    {
+        $context = Cache::pull($this->pendingContactCacheKey($telegramId));
+
+        return is_array($context) ? $context : null;
+    }
+
+    public function normalizePhone(?string $phone): ?string
+    {
+        if (blank($phone)) {
+            return null;
         }
 
-        if (abs(now()->timestamp - (int) $authDate) > self::MAX_AUTH_AGE_SECONDS) {
-            return false;
+        $digits = preg_replace('/\D+/', '', $phone);
+
+        if (! is_string($digits) || $digits === '') {
+            return null;
         }
 
-        $checkData = [];
+        return '+'.$digits;
+    }
 
-        foreach (self::ALLOWED_FIELDS as $field) {
-            if (! array_key_exists($field, $payload) || $payload[$field] === null || $payload[$field] === '') {
-                continue;
+    /**
+     * @param  array<string, mixed>  $telegramUser
+     */
+    public function approveLoginToken(string $token, array $telegramUser): ?User
+    {
+        $cacheKey = $this->loginCacheKey($token);
+        $entry = Cache::get($cacheKey);
+
+        if (! is_array($entry) || ($entry['status'] ?? null) !== 'pending') {
+            return null;
+        }
+
+        $user = $this->authenticateOrRegister($telegramUser);
+
+        Cache::put($cacheKey, [
+            'status' => 'approved',
+            'verifier_hash' => $entry['verifier_hash'] ?? '',
+            'user_id' => $user->getKey(),
+        ], now()->addMinutes(5));
+
+        return $user;
+    }
+
+    /**
+     * @return array{status: string, user: ?User}
+     */
+    public function checkLoginChallenge(string $token, string $verifier): array
+    {
+        $cacheKey = $this->loginCacheKey($token);
+        $entry = Cache::get($cacheKey);
+
+        if (! is_array($entry)) {
+            return ['status' => 'expired', 'user' => null];
+        }
+
+        if (! hash_equals((string) ($entry['verifier_hash'] ?? ''), hash('sha256', $verifier))) {
+            return ['status' => 'expired', 'user' => null];
+        }
+
+        if (($entry['status'] ?? null) === 'pending') {
+            return ['status' => 'pending', 'user' => null];
+        }
+
+        if (($entry['status'] ?? null) === 'approved' && is_numeric($entry['user_id'] ?? null)) {
+            Cache::forget($cacheKey);
+            $user = User::query()->find((int) $entry['user_id']);
+
+            if ($user instanceof User) {
+                return ['status' => 'approved', 'user' => $user];
             }
-
-            $checkData[$field] = (string) $payload[$field];
         }
 
-        ksort($checkData);
+        Cache::forget($cacheKey);
 
-        $dataCheckString = collect($checkData)
-            ->map(fn (string $value, string $key): string => "{$key}={$value}")
-            ->implode("\n");
-
-        $secretKey = hash('sha256', $botToken, true);
-        $expectedHash = hash_hmac('sha256', $dataCheckString, $secretKey);
-
-        return hash_equals($expectedHash, strtolower($hash));
+        return ['status' => 'expired', 'user' => null];
     }
 
     /**
@@ -74,19 +154,52 @@ class TelegramAuthService
     {
         $telegramId = (string) $payload['id'];
         $username = filled($payload['username'] ?? null) ? ltrim((string) $payload['username'], '@') : null;
+        $chatId = isset($payload['chat_id']) && filled($payload['chat_id'])
+            ? (string) $payload['chat_id']
+            : $telegramId;
+        $phone = $this->normalizePhone(isset($payload['phone']) ? (string) $payload['phone'] : null);
 
-        $existingUser = User::query()
-            ->where('telegram_id', $telegramId)
-            ->first();
+        $existingUser = $this->findRegisteredUserByTelegramId($telegramId);
 
         if ($existingUser instanceof User) {
-            $existingUser->forceFill([
+            $attributes = [
                 'telegram_username' => $username,
-                'telegram_chat_id' => $existingUser->telegram_chat_id ?: $telegramId,
+                'telegram_chat_id' => $chatId,
                 'telegram_linked_at' => $existingUser->telegram_linked_at ?? now(),
-            ])->save();
+            ];
+
+            if ($phone !== null && blank($existingUser->phone)) {
+                $phoneTaken = User::query()
+                    ->where('phone', $phone)
+                    ->whereKeyNot($existingUser->getKey())
+                    ->exists();
+
+                if (! $phoneTaken) {
+                    $attributes['phone'] = $phone;
+                }
+            }
+
+            $existingUser->forceFill($attributes)->save();
 
             return $existingUser;
+        }
+
+        if ($phone !== null) {
+            $userByPhone = User::query()
+                ->where('phone', $phone)
+                ->whereNull('telegram_id')
+                ->first();
+
+            if ($userByPhone instanceof User) {
+                $userByPhone->forceFill([
+                    'telegram_id' => $telegramId,
+                    'telegram_username' => $username,
+                    'telegram_chat_id' => $chatId,
+                    'telegram_linked_at' => now(),
+                ])->save();
+
+                return $userByPhone;
+            }
         }
 
         $fullName = trim(implode(' ', array_filter([
@@ -98,14 +211,17 @@ class TelegramAuthService
             $fullName = $username !== null ? "@{$username}" : "Telegram User {$telegramId}";
         }
 
+        $phoneAvailable = $phone !== null && ! User::query()->where('phone', $phone)->exists();
+
         return User::query()->create([
             'name' => $fullName,
             'email' => "tg_{$telegramId}@telegram.purrbudget.local",
+            'phone' => $phoneAvailable ? $phone : null,
             'password' => Str::password(32),
             'base_currency' => 'UAH',
             'telegram_id' => $telegramId,
             'telegram_username' => $username,
-            'telegram_chat_id' => $telegramId,
+            'telegram_chat_id' => $chatId,
             'telegram_linked_at' => now(),
             'telegram_reports_enabled' => true,
         ]);
@@ -143,14 +259,14 @@ class TelegramAuthService
 
     public function createDeepLinkUrl(User $user): ?string
     {
-        $botUsername = ltrim(trim((string) config('services.telegram.bot_username')), '@');
+        $botUsername = $this->botUsername();
 
         if ($botUsername === '') {
             return null;
         }
 
         $token = Str::random(32);
-        Cache::put($this->deepLinkCacheKey($token), $user->getKey(), now()->addMinutes(15));
+        Cache::put($this->deepLinkCacheKey($token), $user->getKey(), now()->addMinutes(self::LINK_TTL_MINUTES));
 
         return "https://t.me/{$botUsername}?start=link_{$token}";
     }
@@ -164,6 +280,21 @@ class TelegramAuthService
         }
 
         return User::query()->find((int) $userId);
+    }
+
+    private function botUsername(): string
+    {
+        return ltrim(trim((string) config('services.telegram.bot_username')), '@');
+    }
+
+    private function loginCacheKey(string $token): string
+    {
+        return "telegram:login:{$token}";
+    }
+
+    private function pendingContactCacheKey(string $telegramId): string
+    {
+        return "telegram:pending-contact:{$telegramId}";
     }
 
     private function deepLinkCacheKey(string $token): string

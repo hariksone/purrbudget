@@ -157,3 +157,46 @@ test('telegram set webhook artisan command registers webhook with secret token',
     Http::assertSent(fn (HttpRequest $request): bool => $request['url'] === 'https://purrbudget.test/webhooks/telegram'
         && $request['secret_token'] === 'hook-secret');
 });
+
+test('telegram poll command fetches updates once and advances poll offset', function () {
+    config([
+        'services.telegram.bot_token' => 'bot-token',
+    ]);
+
+    $user = User::factory()->create([
+        'telegram_id' => '606060',
+        'telegram_chat_id' => '606060',
+    ]);
+    $account = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Cash',
+        'currency' => 'UAH',
+        'opening_balance' => 500,
+        'balance' => 500,
+    ]);
+
+    Http::fake([
+        'https://api.telegram.org/botbot-token/deleteWebhook' => Http::response(['ok' => true, 'result' => true]),
+        'https://api.telegram.org/botbot-token/getUpdates' => Http::response([
+            'ok' => true,
+            'result' => [
+                [
+                    'update_id' => 9001,
+                    'message' => [
+                        'chat' => ['id' => 606060],
+                        'from' => ['id' => 606060],
+                        'text' => '75 кава',
+                    ],
+                ],
+            ],
+        ]),
+        'https://api.telegram.org/botbot-token/sendMessage' => Http::response(['ok' => true]),
+    ]);
+
+    $this->artisan('telegram:poll', ['--once' => true])
+        ->expectsOutput('Processed 1 Telegram updates.')
+        ->assertSuccessful();
+
+    expect((float) $account->fresh()->balance)->toBe(425.0)
+        ->and(cache('telegram:poll_offset'))->toBe(9002);
+});

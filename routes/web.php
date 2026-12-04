@@ -8,8 +8,11 @@ use Illuminate\Support\Facades\Route;
 Route::get('/transactions/export/csv', [DataExportController::class, 'transactionsCsv'])
     ->name('exports.transactions.csv');
 
-Route::get('/auth/telegram/callback', [TelegramAuthController::class, 'callback'])
-    ->name('auth.telegram.callback');
+Route::post('/auth/telegram/start', [TelegramAuthController::class, 'start'])
+    ->name('auth.telegram.start');
+
+Route::get('/auth/telegram/status', [TelegramAuthController::class, 'status'])
+    ->name('auth.telegram.status');
 
 Route::post('/webhooks/telegram', [TelegramWebhookController::class, 'handle'])
     ->name('webhooks.telegram');

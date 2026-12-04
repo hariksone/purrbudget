@@ -11,6 +11,8 @@ use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Reports\BudgetReportService;
 use App\Services\Reports\NotificationDispatchService;
 use App\Support\MoneyFormatter;
+use Illuminate\Http\Client\RequestException;
+use Illuminate\Support\Facades\Cache;
 
 class TelegramBotService
 {
@@ -24,6 +26,50 @@ class TelegramBotService
         private readonly CurrencyExchangeService $currencyExchangeService,
     ) {}
 
+    public function pollUpdates(int $timeout = 0, bool $autoDeleteWebhookOnConflict = false): int
+    {
+        if (! $this->telegramClient->isConfigured()) {
+            return 0;
+        }
+
+        $offset = Cache::get('telegram:poll_offset');
+        $normalizedOffset = is_numeric($offset) ? (int) $offset : null;
+
+        try {
+            $updates = $this->telegramClient->getUpdates($normalizedOffset, $timeout);
+        } catch (RequestException $exception) {
+            if (! $autoDeleteWebhookOnConflict || $exception->response?->status() !== 409) {
+                throw $exception;
+            }
+
+            $this->telegramClient->deleteWebhook(dropPendingUpdates: false);
+            $updates = $this->telegramClient->getUpdates($normalizedOffset, $timeout);
+        }
+
+        $processedCount = 0;
+        $maxUpdateId = null;
+
+        foreach ($updates as $update) {
+            if (! is_array($update)) {
+                continue;
+            }
+
+            if (isset($update['update_id']) && is_numeric($update['update_id'])) {
+                $updateId = (int) $update['update_id'];
+                $maxUpdateId = $maxUpdateId === null ? $updateId : max($maxUpdateId, $updateId);
+            }
+
+            $this->handleUpdate($update);
+            $processedCount++;
+        }
+
+        if ($maxUpdateId !== null) {
+            Cache::forever('telegram:poll_offset', $maxUpdateId + 1);
+        }
+
+        return $processedCount;
+    }
+
     /**
      * @param  array<string, mixed>  $update
      */
@@ -36,16 +82,27 @@ class TelegramBotService
         }
 
         $chatId = isset($message['chat']['id']) ? (string) $message['chat']['id'] : null;
-        $fromId = isset($message['from']['id']) ? (string) $message['from']['id'] : $chatId;
-        $username = isset($message['from']['username']) ? (string) $message['from']['username'] : null;
+        $from = is_array($message['from'] ?? null) ? $message['from'] : [];
+        $fromId = isset($from['id']) ? (string) $from['id'] : $chatId;
+        $contact = is_array($message['contact'] ?? null) ? $message['contact'] : null;
         $text = trim((string) ($message['text'] ?? ''));
 
-        if (blank($chatId) || blank($fromId) || $text === '') {
+        if (blank($chatId) || blank($fromId)) {
+            return;
+        }
+
+        if ($contact !== null) {
+            $this->handleContactMessage($chatId, $fromId, $from, $contact);
+
+            return;
+        }
+
+        if ($text === '') {
             return;
         }
 
         if (str_starts_with($text, '/start')) {
-            $this->handleStartCommand($chatId, $fromId, $username, $text);
+            $this->handleStartCommand($chatId, $fromId, $from, $text);
 
             return;
         }
@@ -99,10 +156,138 @@ class TelegramBotService
         ];
     }
 
-    private function handleStartCommand(string $chatId, string $fromId, ?string $username, string $text): void
+    /**
+     * @param  array<string, mixed>  $from
+     * @param  array<string, mixed>  $contact
+     */
+    private function handleContactMessage(string $chatId, string $fromId, array $from, array $contact): void
+    {
+        $contactUserId = isset($contact['user_id']) ? (string) $contact['user_id'] : null;
+
+        if ($contactUserId !== $fromId) {
+            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.share_own_phone_only')));
+
+            return;
+        }
+
+        $phone = $this->telegramAuthService->normalizePhone(
+            isset($contact['phone_number']) ? (string) $contact['phone_number'] : null,
+        );
+
+        if ($phone === null) {
+            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.share_own_phone_only')));
+
+            return;
+        }
+
+        $pending = $this->telegramAuthService->pullPendingPhoneRegistration($fromId);
+
+        if (! is_array($pending) || blank($pending['token'] ?? null)) {
+            $this->telegramClient->sendMessage(
+                $chatId,
+                e(__('budget.telegram.login_link_expired')),
+                replyMarkup: ['remove_keyboard' => true],
+            );
+
+            return;
+        }
+
+        $user = $this->telegramAuthService->approveLoginToken((string) $pending['token'], [
+            'id' => $fromId,
+            'chat_id' => $chatId,
+            'username' => $from['username'] ?? ($pending['username'] ?? null),
+            'first_name' => $contact['first_name'] ?? ($from['first_name'] ?? ($pending['first_name'] ?? null)),
+            'last_name' => $contact['last_name'] ?? ($from['last_name'] ?? ($pending['last_name'] ?? null)),
+            'phone' => $phone,
+        ]);
+
+        if (! $user instanceof User) {
+            $this->telegramClient->sendMessage(
+                $chatId,
+                e(__('budget.telegram.login_link_expired')),
+                replyMarkup: ['remove_keyboard' => true],
+            );
+
+            return;
+        }
+
+        $this->telegramClient->sendMessage(
+            $chatId,
+            '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name]))."\n\n".$this->helpMessage(),
+            replyMarkup: ['remove_keyboard' => true],
+        );
+    }
+
+    /**
+     * @param  array<string, mixed>  $from
+     */
+    private function handleStartCommand(string $chatId, string $fromId, array $from, string $text): void
     {
         $parts = preg_split('/\s+/', trim($text), 2);
         $argument = $parts[1] ?? '';
+        $username = isset($from['username']) ? (string) $from['username'] : null;
+
+        if (str_starts_with($argument, 'login_')) {
+            $token = substr($argument, 6);
+
+            if (! $this->telegramAuthService->hasPendingLoginChallenge($token)) {
+                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.login_link_expired')));
+
+                return;
+            }
+
+            $existingUser = $this->telegramAuthService->findRegisteredUserByTelegramId($fromId);
+
+            if (! $existingUser instanceof User) {
+                $this->telegramAuthService->storePendingPhoneRegistration($fromId, [
+                    'token' => $token,
+                    'chat_id' => $chatId,
+                    'username' => $username,
+                    'first_name' => $from['first_name'] ?? null,
+                    'last_name' => $from['last_name'] ?? null,
+                ]);
+
+                $this->telegramClient->sendMessage(
+                    $chatId,
+                    e(__('budget.telegram.request_phone_prompt')),
+                    replyMarkup: [
+                        'keyboard' => [
+                            [
+                                [
+                                    'text' => __('budget.telegram.share_phone_button'),
+                                    'request_contact' => true,
+                                ],
+                            ],
+                        ],
+                        'resize_keyboard' => true,
+                        'one_time_keyboard' => true,
+                    ],
+                );
+
+                return;
+            }
+
+            $user = $this->telegramAuthService->approveLoginToken($token, [
+                'id' => $fromId,
+                'chat_id' => $chatId,
+                'username' => $username,
+                'first_name' => $from['first_name'] ?? null,
+                'last_name' => $from['last_name'] ?? null,
+            ]);
+
+            if (! $user instanceof User) {
+                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.login_link_expired')));
+
+                return;
+            }
+
+            $this->telegramClient->sendMessage(
+                $chatId,
+                '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name])),
+            );
+
+            return;
+        }
 
         if (str_starts_with($argument, 'link_')) {
             $token = substr($argument, 5);

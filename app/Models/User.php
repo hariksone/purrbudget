@@ -19,6 +19,7 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
 #[Fillable([
     'name',
     'email',
+    'phone',
     'password',
     'base_currency',
     'telegram_id',
