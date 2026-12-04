@@ -44,6 +44,11 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
         return $this->hasMany(Category::class);
     }
 
+    public function categoryRules(): HasMany
+    {
+        return $this->hasMany(CategoryRule::class);
+    }
+
     public function transactions(): HasMany
     {
         return $this->hasMany(Transaction::class);

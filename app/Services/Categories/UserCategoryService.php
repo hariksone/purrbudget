@@ -3,11 +3,16 @@
 namespace App\Services\Categories;
 
 use App\Models\Category;
+use App\Models\CategoryRule;
 use App\Models\User;
 use Illuminate\Support\Collection;
 
 class UserCategoryService
 {
+    public function __construct(
+        private readonly CategoryRuleMatcher $categoryRuleMatcher,
+    ) {}
+
     /**
      * @return list<array{system_key: string, name: string, type: string, color: string, icon: string}>
      */
@@ -108,16 +113,40 @@ class UserCategoryService
     /**
      * @param  array<string, mixed>  $statementItem
      * @param  Collection<string, Category>|null  $categoriesByKey
+     * @param  Collection<int, CategoryRule>|null  $categoryRules
      */
-    public function matchMonobankCategory(User|int $user, array $statementItem, ?Collection $categoriesByKey = null): ?Category
-    {
+    public function matchMonobankCategory(
+        User|int $user,
+        array $statementItem,
+        ?Collection $categoriesByKey = null,
+        ?Collection $categoryRules = null,
+    ): ?Category {
+        $userId = $this->resolveUserId($user);
+        $rules = $categoryRules ?? $this->categoryRuleMatcher->activeRulesForUser($userId);
+
+        if ($rules->isNotEmpty()) {
+            $transactionType = ((int) ($statementItem['amount'] ?? 0)) >= 0 ? 'income' : 'expense';
+            $text = trim(implode(' ', array_filter([
+                $statementItem['description'] ?? null,
+                $statementItem['comment'] ?? null,
+                $statementItem['counterName'] ?? null,
+            ])));
+            $mcc = isset($statementItem['mcc']) && is_numeric($statementItem['mcc'])
+                ? (int) $statementItem['mcc']
+                : null;
+
+            $matchedRule = $this->categoryRuleMatcher->match($rules, $transactionType, $text, $mcc);
+
+            if ($matchedRule?->category instanceof Category) {
+                return $matchedRule->category;
+            }
+        }
+
         $systemKey = $this->resolveMonobankCategoryKey($statementItem);
 
         if ($categoriesByKey !== null) {
             return $categoriesByKey->get($systemKey);
         }
-
-        $userId = $this->resolveUserId($user);
 
         $this->ensureDefaultCategories($userId);
 

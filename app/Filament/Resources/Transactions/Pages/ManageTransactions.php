@@ -17,7 +17,7 @@ class ManageTransactions extends ManageRecords
                 ->label(__('budget.exports.transactions_csv'))
                 ->icon('heroicon-m-arrow-down-tray')
                 ->color('gray')
-                ->url(route('exports.transactions.csv'))
+                ->url(fn (): string => route('exports.transactions.csv', $this->getCsvExportQueryParameters()))
                 ->openUrlInNewTab(),
             Action::make('createExpense')
                 ->label(__('budget.transactions.add_expense'))
@@ -35,5 +35,23 @@ class ManageTransactions extends ManageRecords
                 ->color('gray')
                 ->url(TransactionResource::getUrl('create', ['type' => 'transfer'])),
         ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function getCsvExportQueryParameters(): array
+    {
+        $filters = is_array($this->tableFilters) ? $this->tableFilters : [];
+
+        return array_filter([
+            'search' => filled($this->tableSearch) ? trim((string) $this->tableSearch) : null,
+            'type' => $filters['type']['value'] ?? null,
+            'account_id' => $filters['account_id']['value'] ?? null,
+            'category_id' => $filters['category_id']['value'] ?? null,
+            'uncategorized' => ! empty($filters['uncategorized']['isActive']) ? 1 : null,
+            'date_from' => $filters['period']['date_from'] ?? null,
+            'date_to' => $filters['period']['date_to'] ?? null,
+        ], static fn (mixed $value): bool => filled($value));
     }
 }

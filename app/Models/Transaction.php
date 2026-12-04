@@ -18,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'type',
     'external_source',
     'external_id',
+    'paired_external_id',
     'external_payload',
     'amount',
     'note',

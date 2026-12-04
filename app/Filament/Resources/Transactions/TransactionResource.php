@@ -5,11 +5,14 @@ namespace App\Filament\Resources\Transactions;
 use App\Filament\Resources\Transactions\Pages\CreateTransaction;
 use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\Pages\ManageTransactions;
+use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
+use App\Services\Transactions\TransactionFilterService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
 use Filament\Actions\Action;
+use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
@@ -21,6 +24,9 @@ use Filament\Schemas\Schema;
 use Filament\Support\Enums\FontWeight;
 use Filament\Tables\Columns\Layout\Stack;
 use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Filters\Filter;
+use Filament\Tables\Filters\Indicator;
+use Filament\Tables\Filters\SelectFilter;
 use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
@@ -119,9 +125,88 @@ class TransactionResource extends Resource
                         ->color(fn (Transaction $record): string => static::timelineAmountColor($record)),
                     TextColumn::make('timeline_context')
                         ->state(fn (Transaction $record): string => static::formatTimelineContent($record))
+                        ->searchable(
+                            query: fn (Builder $query, string $search): Builder => app(TransactionFilterService::class)->applySearch($query, $search),
+                        )
                         ->size('small')
                         ->color('gray'),
                 ]),
+            ])
+            ->searchPlaceholder(__('budget.transactions.search_placeholder'))
+            ->filters([
+                SelectFilter::make('type')
+                    ->label(__('budget.common.type'))
+                    ->options([
+                        'expense' => __('budget.transaction_types.expense'),
+                        'income' => __('budget.transaction_types.income'),
+                        'transfer' => __('budget.transaction_types.transfer'),
+                    ]),
+                SelectFilter::make('account_id')
+                    ->label(__('budget.accounts.single'))
+                    ->options(fn (): array => Account::query()
+                        ->where('user_id', auth()->id())
+                        ->orderBy('name')
+                        ->pluck('name', 'id')
+                        ->all())
+                    ->searchable()
+                    ->query(function (Builder $query, array $data): Builder {
+                        if (blank($data['value'] ?? null) || ! auth()->id()) {
+                            return $query;
+                        }
+
+                        return app(TransactionFilterService::class)->apply($query, (int) auth()->id(), [
+                            'account_id' => (int) $data['value'],
+                        ]);
+                    }),
+                SelectFilter::make('category_id')
+                    ->label(__('budget.categories.single'))
+                    ->options(fn (): array => Category::query()
+                        ->where('user_id', auth()->id())
+                        ->orderBy('name')
+                        ->get()
+                        ->mapWithKeys(fn (Category $category): array => [$category->getKey() => $category->display_name])
+                        ->all())
+                    ->searchable(),
+                Filter::make('uncategorized')
+                    ->label(__('budget.transactions.filter_uncategorized'))
+                    ->toggle()
+                    ->query(fn (Builder $query): Builder => $query
+                        ->whereNull('transactions.category_id')
+                        ->where('transactions.type', '!=', 'transfer')),
+                Filter::make('period')
+                    ->label(__('budget.transactions.filter_period'))
+                    ->schema([
+                        DatePicker::make('date_from')
+                            ->label(__('budget.dashboard.date_from')),
+                        DatePicker::make('date_to')
+                            ->label(__('budget.dashboard.date_to')),
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        return $query
+                            ->when(
+                                filled($data['date_from'] ?? null),
+                                fn (Builder $dateQuery): Builder => $dateQuery->whereDate('transactions.happened_at', '>=', $data['date_from']),
+                            )
+                            ->when(
+                                filled($data['date_to'] ?? null),
+                                fn (Builder $dateQuery): Builder => $dateQuery->whereDate('transactions.happened_at', '<=', $data['date_to']),
+                            );
+                    })
+                    ->indicateUsing(function (array $data): array {
+                        $indicators = [];
+
+                        if (filled($data['date_from'] ?? null)) {
+                            $indicators[] = Indicator::make(__('budget.dashboard.date_from').': '.$data['date_from'])
+                                ->removeField('date_from');
+                        }
+
+                        if (filled($data['date_to'] ?? null)) {
+                            $indicators[] = Indicator::make(__('budget.dashboard.date_to').': '.$data['date_to'])
+                                ->removeField('date_to');
+                        }
+
+                        return $indicators;
+                    }),
             ])
             ->defaultGroup(
                 Group::make('happened_at')

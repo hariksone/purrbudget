@@ -4,14 +4,30 @@ namespace App\Services\Exports;
 
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Transactions\TransactionFilterService;
 use Illuminate\Database\Eloquent\Builder;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
 class TransactionCsvExportService
 {
-    public function download(User $user): StreamedResponse
+    public function __construct(
+        private readonly TransactionFilterService $transactionFilterService,
+    ) {}
+
+    /**
+     * @param  array{
+     *     search?: ?string,
+     *     type?: ?string,
+     *     account_id?: ?int,
+     *     category_id?: ?int,
+     *     uncategorized?: bool,
+     *     date_from?: ?string,
+     *     date_to?: ?string
+     * }  $filters
+     */
+    public function download(User $user, array $filters = []): StreamedResponse
     {
-        return response()->streamDownload(function () use ($user): void {
+        return response()->streamDownload(function () use ($user, $filters): void {
             $stream = fopen('php://output', 'wb');
 
             fwrite($stream, "\xEF\xBB\xBF");
@@ -27,7 +43,7 @@ class TransactionCsvExportService
                 __('budget.exports.note'),
             ], ';');
 
-            foreach ($this->transactionsQuery($user)->lazyById(200) as $transaction) {
+            foreach ($this->transactionsQuery($user, $filters)->lazyById(200) as $transaction) {
                 fputcsv($stream, [
                     $transaction->happened_at->toDateString(),
                     $transaction->happened_at->format('H:i'),
@@ -48,11 +64,20 @@ class TransactionCsvExportService
     }
 
     /**
+     * @param  array{
+     *     search?: ?string,
+     *     type?: ?string,
+     *     account_id?: ?int,
+     *     category_id?: ?int,
+     *     uncategorized?: bool,
+     *     date_from?: ?string,
+     *     date_to?: ?string
+     * }  $filters
      * @return Builder<Transaction>
      */
-    private function transactionsQuery(User $user): Builder
+    private function transactionsQuery(User $user, array $filters): Builder
     {
-        return Transaction::query()
+        $query = Transaction::query()
             ->whereBelongsTo($user)
             ->with([
                 'account:id,name,currency',
@@ -60,6 +85,8 @@ class TransactionCsvExportService
                 'transferDestinationAccount:id,name',
             ])
             ->orderBy('id');
+
+        return $this->transactionFilterService->apply($query, $user, $filters);
     }
 
     private function sanitizeCsvCell(?string $value): ?string
