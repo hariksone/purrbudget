@@ -59,7 +59,7 @@ class TelegramClient
 
         $payload = [
             'url' => $url,
-            'allowed_updates' => ['message'],
+            'allowed_updates' => ['message', 'callback_query'],
         ];
 
         if (filled($secretToken)) {
@@ -110,7 +110,7 @@ class TelegramClient
 
         $payload = [
             'timeout' => max(0, $timeout),
-            'allowed_updates' => ['message'],
+            'allowed_updates' => ['message', 'callback_query'],
         ];
 
         if ($offset !== null) {
@@ -126,6 +126,59 @@ class TelegramClient
             ->json();
 
         return is_array($response['result'] ?? null) ? $response['result'] : [];
+    }
+
+    public function answerCallbackQuery(string $callbackQueryId, ?string $text = null): bool
+    {
+        $token = config('services.telegram.bot_token');
+
+        if (blank($token)) {
+            return false;
+        }
+
+        $payload = [
+            'callback_query_id' => $callbackQueryId,
+        ];
+
+        if (filled($text)) {
+            $payload['text'] = $text;
+        }
+
+        $response = Http::baseUrl($this->baseUrl((string) $token))
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout(15)
+            ->post('/answerCallbackQuery', $payload);
+
+        return $response->successful();
+    }
+
+    /**
+     * @param  list<array{command: string, description: string}>  $commands
+     */
+    public function setMyCommands(array $commands, ?string $languageCode = null): bool
+    {
+        $token = config('services.telegram.bot_token');
+
+        if (blank($token)) {
+            return false;
+        }
+
+        $payload = [
+            'commands' => $commands,
+        ];
+
+        if (filled($languageCode)) {
+            $payload['language_code'] = $languageCode;
+        }
+
+        $response = Http::baseUrl($this->baseUrl((string) $token))
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout(15)
+            ->post('/setMyCommands', $payload);
+
+        return $response->successful();
     }
 
     private function baseUrl(string $token): string

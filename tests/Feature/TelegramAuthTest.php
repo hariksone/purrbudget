@@ -139,7 +139,8 @@ test('guest can register and sign in via Telegram bot start command and polling'
         ->and(Category::query()->where('user_id', $user->id)->count())->toBeGreaterThan(25);
 
     Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '99887766'
-        && ($request['reply_markup']['remove_keyboard'] ?? false) === true
+        && is_array($request['reply_markup']['keyboard'] ?? null)
+        && ($request['reply_markup']['is_persistent'] ?? false) === true
         && str_contains((string) $request['text'], 'Олена Коваленко'));
 
     // Subsequent login for already-registered user succeeds immediately without asking phone again

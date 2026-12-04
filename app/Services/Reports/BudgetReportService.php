@@ -2,11 +2,10 @@
 
 namespace App\Services\Reports;
 
-use App\Models\Account;
-use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Budgets\BudgetProgressService;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Family\FamilyAccessService;
 use App\Support\MoneyFormatter;
 use Carbon\Carbon;
 
@@ -15,12 +14,14 @@ class BudgetReportService
     public function __construct(
         private readonly BudgetProgressService $budgetProgressService,
         private readonly CurrencyExchangeService $currencyExchangeService,
+        private readonly FamilyAccessService $familyAccessService,
     ) {}
 
     /**
      * @return array{
      *     period_from: string,
      *     period_to: string,
+     *     family_name: ?string,
      *     base_currency: string,
      *     income_primary: string,
      *     income_secondary: ?string,
@@ -39,10 +40,11 @@ class BudgetReportService
         $rangeEnd = $to->copy()->timezone($timezone)->endOfDay()->utc();
         $baseCurrency = $user->preferredBaseCurrency();
         $ratesToUah = $this->currencyExchangeService->ratesToUah();
+        $familyName = $this->familyAccessService->membershipFor($user)?->family?->name;
 
-        $incomeByCurrency = Transaction::query()
+        $incomeByCurrency = $this->familyAccessService
+            ->accessibleTransactionsQuery($user, 'all')
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->where('transactions.user_id', $user->getKey())
             ->where('transactions.type', 'income')
             ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
@@ -50,9 +52,9 @@ class BudgetReportService
             ->pluck('total_amount', 'currency')
             ->all();
 
-        $expensesByCurrency = Transaction::query()
+        $expensesByCurrency = $this->familyAccessService
+            ->accessibleTransactionsQuery($user, 'all')
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->where('transactions.user_id', $user->getKey())
             ->where('transactions.type', 'expense')
             ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
@@ -70,10 +72,10 @@ class BudgetReportService
             ? MoneyFormatter::format(round($convertedIncome - $convertedExpenses, 2), $baseCurrency)
             : null;
 
-        $categoryRows = Transaction::query()
+        $categoryRows = $this->familyAccessService
+            ->accessibleTransactionsQuery($user, 'all')
             ->leftJoin('categories', 'categories.id', '=', 'transactions.category_id')
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->where('transactions.user_id', $user->getKey())
             ->where('transactions.type', 'expense')
             ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->selectRaw('categories.id as category_id')
@@ -90,7 +92,9 @@ class BudgetReportService
             $currency = strtoupper((string) $row->currency) ?: 'UAH';
             $converted = $this->currencyExchangeService->convert((float) $row->total_amount, $currency, $baseCurrency, $ratesToUah);
             $amount = $converted ?? (float) $row->total_amount;
-            $key = ($row->category_id ?? 'none').':'.$row->category_name;
+            $key = filled($row->category_system_key)
+                ? 'sys:'.$row->category_system_key
+                : ($row->category_id ?? 'none').':'.$row->category_name;
 
             if (! isset($categoryTotals[$key])) {
                 $categoryTotals[$key] = [
@@ -131,17 +135,18 @@ class BudgetReportService
             ->values()
             ->all();
 
-        $failedMonobankAccounts = Account::query()
-            ->where('user_id', $user->getKey())
-            ->where('sync_source', 'monobank')
-            ->whereNotNull('sync_failed_at')
-            ->orderBy('name')
-            ->pluck('name')
+        $failedMonobankAccounts = $this->familyAccessService
+            ->accessibleAccountsQuery($user, 'all')
+            ->where('accounts.sync_source', 'monobank')
+            ->whereNotNull('accounts.sync_failed_at')
+            ->orderBy('accounts.name')
+            ->pluck('accounts.name')
             ->all();
 
         return [
             'period_from' => $from->copy()->timezone($timezone)->format('d.m.Y'),
             'period_to' => $to->copy()->timezone($timezone)->format('d.m.Y'),
+            'family_name' => $familyName,
             'base_currency' => $baseCurrency,
             'income_primary' => $incomeFormatted['primary'],
             'income_secondary' => $incomeFormatted['secondary'],
@@ -164,12 +169,17 @@ class BudgetReportService
                 'from' => $summary['period_from'],
                 'to' => $summary['period_to'],
             ])).'</b>',
-            '',
-            '📈 '.e(__('budget.transaction_types.income')).': <b>'.e($summary['income_primary']).'</b>'
-                .(filled($summary['income_secondary']) ? ' ('.e($summary['income_secondary']).')' : ''),
-            '📉 '.e(__('budget.transaction_types.expense')).': <b>'.e($summary['expenses_primary']).'</b>'
-                .(filled($summary['expenses_secondary']) ? ' ('.e($summary['expenses_secondary']).')' : ''),
         ];
+
+        if (filled($summary['family_name'] ?? null)) {
+            $lines[] = '👨‍👩‍👧 '.e((string) $summary['family_name']);
+        }
+
+        $lines[] = '';
+        $lines[] = '📈 '.e(__('budget.transaction_types.income')).': <b>'.e($summary['income_primary']).'</b>'
+            .(filled($summary['income_secondary']) ? ' ('.e($summary['income_secondary']).')' : '');
+        $lines[] = '📉 '.e(__('budget.transaction_types.expense')).': <b>'.e($summary['expenses_primary']).'</b>'
+            .(filled($summary['expenses_secondary']) ? ' ('.e($summary['expenses_secondary']).')' : '');
 
         if (filled($summary['net_formatted'])) {
             $lines[] = '💰 '.e(__('budget.dashboard.net_cashflow')).': <b>'.e($summary['net_formatted']).'</b>';

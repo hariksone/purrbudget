@@ -8,6 +8,7 @@ use App\Models\User;
 use App\Services\Budgets\BudgetProgressService;
 use App\Services\Categories\UserCategoryService;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Reports\BudgetReportService;
 use App\Services\Reports\NotificationDispatchService;
 use App\Support\MoneyFormatter;
@@ -27,6 +28,7 @@ class TelegramBotService
         private readonly BudgetReportService $budgetReportService,
         private readonly NotificationDispatchService $notificationDispatchService,
         private readonly CurrencyExchangeService $currencyExchangeService,
+        private readonly FamilyAccessService $familyAccessService,
     ) {}
 
     public function pollUpdates(int $timeout = 0, bool $autoDeleteWebhookOnConflict = false): int
@@ -78,6 +80,12 @@ class TelegramBotService
      */
     public function handleUpdate(array $update): void
     {
+        if (is_array($update['callback_query'] ?? null)) {
+            $this->handleCallbackQuery($update['callback_query']);
+
+            return;
+        }
+
         $message = $update['message'] ?? null;
 
         if (! is_array($message)) {
@@ -127,11 +135,11 @@ class TelegramBotService
             $user->forceFill(['telegram_chat_id' => $chatId])->saveQuietly();
         }
 
-        $command = mb_strtolower(strtok($text, ' ') ?: '', 'UTF-8');
+        $command = $this->resolveCommand($text);
 
         $this->withLocale($user->preferredLocale(), function () use ($command, $user, $chatId, $text): void {
             match ($command) {
-                '/help' => $this->telegramClient->sendMessage($chatId, $this->helpMessage()),
+                '/help' => $this->telegramClient->sendMessage($chatId, $this->helpMessage(), replyMarkup: $this->mainMenuKeyboard()),
                 '/balance' => $this->handleBalanceCommand($user, $chatId),
                 '/budgets' => $this->handleBudgetsCommand($user, $chatId),
                 '/report' => $this->handleReportCommand($user, $chatId),
@@ -240,7 +248,7 @@ class TelegramBotService
             $this->telegramClient->sendMessage(
                 $chatId,
                 '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name]))."\n\n".$this->helpMessage(),
-                replyMarkup: ['remove_keyboard' => true],
+                replyMarkup: $this->mainMenuKeyboard(),
             );
         });
     }
@@ -321,6 +329,7 @@ class TelegramBotService
                 $this->telegramClient->sendMessage(
                     $chatId,
                     '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name])),
+                    replyMarkup: $this->mainMenuKeyboard(),
                 );
             });
 
@@ -355,6 +364,7 @@ class TelegramBotService
                 $this->telegramClient->sendMessage(
                     $chatId,
                     '✅ '.e(__('budget.telegram.bot_linked_welcome', ['name' => $user->name]))."\n\n".$this->helpMessage(),
+                    replyMarkup: $this->mainMenuKeyboard(),
                 );
             });
 
@@ -372,7 +382,11 @@ class TelegramBotService
             }
 
             $this->withLocale($user->preferredLocale(), function () use ($chatId): void {
-                $this->telegramClient->sendMessage($chatId, $this->helpMessage());
+                $this->telegramClient->sendMessage(
+                    $chatId,
+                    $this->helpMessage(),
+                    replyMarkup: $this->mainMenuKeyboard(),
+                );
             });
 
             return;
@@ -385,25 +399,33 @@ class TelegramBotService
 
     private function handleBalanceCommand(User $user, string $chatId): void
     {
-        $accounts = Account::query()
-            ->where('user_id', $user->getKey())
-            ->where('is_archived', false)
-            ->orderBy('name')
+        $accounts = $this->familyAccessService
+            ->accessibleAccountsQuery($user, 'all')
+            ->where('accounts.is_archived', false)
+            ->orderBy('accounts.name')
             ->get();
 
         if ($accounts->isEmpty()) {
-            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.no_accounts')));
+            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.no_accounts')), replyMarkup: $this->mainMenuKeyboard());
 
             return;
         }
 
-        $lines = ['<b>'.e(__('budget.accounts.plural')).'</b>', ''];
+        $familyName = $this->familyAccessService->membershipFor($user)?->family?->name;
+        $lines = ['<b>'.e(__('budget.accounts.plural')).'</b>'];
+
+        if (filled($familyName)) {
+            $lines[] = '👨‍👩‍👧 '.e($familyName);
+        }
+
+        $lines[] = '';
         $totalsByCurrency = [];
 
         foreach ($accounts as $account) {
             $currency = strtoupper((string) $account->currency) ?: 'UAH';
             $totalsByCurrency[$currency] = ($totalsByCurrency[$currency] ?? 0.0) + (float) $account->balance;
-            $lines[] = '• '.e($account->name).': <b>'.e(MoneyFormatter::format($account->balance, $currency)).'</b>';
+            $prefix = $account->family_id !== null ? '👨‍👩‍👧 ' : '';
+            $lines[] = '• '.$prefix.e($account->name).': <b>'.e(MoneyFormatter::format($account->balance, $currency)).'</b>';
         }
 
         $baseCurrency = $user->preferredBaseCurrency();
@@ -414,20 +436,32 @@ class TelegramBotService
             $lines[] = '💰 '.e(__('budget.dashboard.current_balance')).': <b>'.e(MoneyFormatter::format($netWorth, $baseCurrency)).'</b>';
         }
 
-        $this->telegramClient->sendMessage($chatId, implode("\n", $lines));
+        $this->telegramClient->sendMessage($chatId, implode("\n", $lines), replyMarkup: $this->mainMenuKeyboard());
     }
 
     private function handleBudgetsCommand(User $user, string $chatId): void
     {
-        $items = $this->budgetProgressService->progressForUser($user);
+        $timezone = $user->preferredTimezone();
+        $items = $this->budgetProgressService->progressForUser(
+            $user,
+            now($timezone)->startOfMonth()->utc(),
+            now($timezone)->endOfMonth()->utc(),
+        );
 
         if ($items->isEmpty()) {
-            $this->telegramClient->sendMessage($chatId, e(__('budget.budgets.widget_empty')));
+            $this->telegramClient->sendMessage($chatId, e(__('budget.budgets.widget_empty')), replyMarkup: $this->mainMenuKeyboard());
 
             return;
         }
 
-        $lines = ['<b>'.e(__('budget.budgets.plural')).'</b>', ''];
+        $familyName = $this->familyAccessService->membershipFor($user)?->family?->name;
+        $lines = ['<b>'.e(__('budget.budgets.plural')).'</b>'];
+
+        if (filled($familyName)) {
+            $lines[] = '👨‍👩‍👧 '.e($familyName);
+        }
+
+        $lines[] = '';
 
         foreach ($items as $item) {
             $icon = match ($item['status']) {
@@ -437,22 +471,33 @@ class TelegramBotService
             };
 
             $currency = $item['budget']->currency;
-            $lines[] = "{$icon} ".e((string) $item['budget']->category?->display_name).': '
+            $familyPrefix = $item['budget']->family_id !== null ? '👨‍👩‍👧 ' : '';
+            $lines[] = "{$icon} {$familyPrefix}".e((string) $item['budget']->category?->display_name).': '
                 .e(MoneyFormatter::format($item['spent'], $currency)).' / '
                 .e(MoneyFormatter::format($item['limit'], $currency))
                 .' ('.number_format((float) $item['percentage'], 0).'%)';
         }
 
-        $this->telegramClient->sendMessage($chatId, implode("\n", $lines));
+        $this->telegramClient->sendMessage($chatId, implode("\n", $lines), replyMarkup: $this->mainMenuKeyboard());
     }
 
-    private function handleReportCommand(User $user, string $chatId): void
+    private function handleReportCommand(User $user, string $chatId, string $period = 'month'): void
     {
         $timezone = $user->preferredTimezone();
-        $from = now($timezone)->startOfMonth()->utc();
-        $to = now($timezone)->endOfDay()->utc();
+        $localNow = now($timezone);
+
+        [$from, $to] = match ($period) {
+            'today' => [$localNow->copy()->startOfDay()->utc(), $localNow->copy()->endOfDay()->utc()],
+            'week' => [$localNow->copy()->subDays(6)->startOfDay()->utc(), $localNow->copy()->endOfDay()->utc()],
+            default => [$localNow->copy()->startOfMonth()->utc(), $localNow->copy()->endOfDay()->utc()],
+        };
+
         $summary = $this->budgetReportService->buildSummary($user, $from, $to);
-        $this->telegramClient->sendMessage($chatId, $this->budgetReportService->formatTelegramMessage($summary));
+        $this->telegramClient->sendMessage(
+            $chatId,
+            $this->budgetReportService->formatTelegramMessage($summary),
+            replyMarkup: $this->reportInlineKeyboard(),
+        );
     }
 
     private function handleQuickTransaction(User $user, string $chatId, string $text): void
@@ -460,7 +505,7 @@ class TelegramBotService
         $parsed = $this->parseQuickTransaction($text);
 
         if ($parsed === null) {
-            $this->telegramClient->sendMessage($chatId, $this->helpMessage());
+            $this->telegramClient->sendMessage($chatId, $this->helpMessage(), replyMarkup: $this->mainMenuKeyboard());
 
             return;
         }
@@ -468,7 +513,7 @@ class TelegramBotService
         $account = $this->resolveTargetAccount($user);
 
         if (! $account instanceof Account) {
-            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.no_accounts')));
+            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.no_accounts')), replyMarkup: $this->mainMenuKeyboard());
 
             return;
         }
@@ -480,7 +525,7 @@ class TelegramBotService
         ]);
 
         $transaction = Transaction::query()->create([
-            'user_id' => $user->getKey(),
+            'user_id' => $account->user_id,
             'account_id' => $account->getKey(),
             'category_id' => $category?->getKey(),
             'created_by' => $user->getKey(),
@@ -512,14 +557,18 @@ class TelegramBotService
             $lines[] = e($budgetAlert);
         }
 
-        $this->telegramClient->sendMessage($chatId, implode("\n", $lines));
+        $this->telegramClient->sendMessage(
+            $chatId,
+            implode("\n", $lines),
+            replyMarkup: $this->undoTransactionInlineKeyboard((int) $transaction->getKey()),
+        );
     }
 
     private function resolveTargetAccount(User $user): ?Account
     {
         if ($user->telegram_default_account_id !== null) {
-            $defaultAccount = Account::query()
-                ->where('user_id', $user->getKey())
+            $defaultAccount = $this->familyAccessService
+                ->writableAccountsQuery($user)
                 ->whereKey($user->telegram_default_account_id)
                 ->first();
 
@@ -528,21 +577,21 @@ class TelegramBotService
             }
         }
 
-        $manualAccount = Account::query()
-            ->where('user_id', $user->getKey())
-            ->where('is_archived', false)
-            ->whereNull('sync_source')
-            ->orderBy('id')
+        $manualAccount = $this->familyAccessService
+            ->writableAccountsQuery($user)
+            ->where('accounts.is_archived', false)
+            ->whereNull('accounts.sync_source')
+            ->orderBy('accounts.id')
             ->first();
 
         if ($manualAccount instanceof Account) {
             return $manualAccount;
         }
 
-        return Account::query()
-            ->where('user_id', $user->getKey())
-            ->where('is_archived', false)
-            ->orderBy('id')
+        return $this->familyAccessService
+            ->writableAccountsQuery($user)
+            ->where('accounts.is_archived', false)
+            ->orderBy('accounts.id')
             ->first();
     }
 
@@ -560,6 +609,164 @@ class TelegramBotService
             '• /budgets — '.e(__('budget.budgets.plural')),
             '• /report — '.e(__('budget.reports.short_label')),
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $callbackQuery
+     */
+    private function handleCallbackQuery(array $callbackQuery): void
+    {
+        $callbackQueryId = isset($callbackQuery['id']) ? (string) $callbackQuery['id'] : '';
+        $from = is_array($callbackQuery['from'] ?? null) ? $callbackQuery['from'] : [];
+        $fromId = isset($from['id']) ? (string) $from['id'] : null;
+        $chatId = isset($callbackQuery['message']['chat']['id'])
+            ? (string) $callbackQuery['message']['chat']['id']
+            : $fromId;
+        $data = trim((string) ($callbackQuery['data'] ?? ''));
+
+        if ($callbackQueryId === '' || blank($fromId) || blank($chatId) || $data === '') {
+            return;
+        }
+
+        $user = User::query()
+            ->where('telegram_id', $fromId)
+            ->orWhere('telegram_chat_id', $chatId)
+            ->first();
+
+        if (! $user instanceof User) {
+            $this->withLocale($this->resolveGuestLocale($from), function () use ($callbackQueryId): void {
+                $this->telegramClient->answerCallbackQuery($callbackQueryId, __('budget.telegram.not_linked'));
+            });
+
+            return;
+        }
+
+        $this->withLocale($user->preferredLocale(), function () use ($callbackQueryId, $user, $chatId, $data): void {
+            if (str_starts_with($data, 'report:')) {
+                $period = substr($data, 7);
+                $this->telegramClient->answerCallbackQuery($callbackQueryId);
+                $this->handleReportCommand($user, $chatId, in_array($period, ['today', 'week', 'month'], true) ? $period : 'month');
+
+                return;
+            }
+
+            if (str_starts_with($data, 'tx:undo:')) {
+                $transactionId = (int) substr($data, 8);
+                $transaction = Transaction::query()->with('account')->find($transactionId);
+
+                if (
+                    ! $transaction instanceof Transaction
+                    || $transaction->external_source === 'monobank'
+                    || ! $this->familyAccessService->canEditTransaction($user, $transaction)
+                ) {
+                    $this->telegramClient->answerCallbackQuery(
+                        $callbackQueryId,
+                        __('budget.telegram.transaction_undo_unavailable'),
+                    );
+
+                    return;
+                }
+
+                $account = $transaction->account;
+                $transaction->delete();
+                $account?->refresh();
+
+                $this->telegramClient->answerCallbackQuery(
+                    $callbackQueryId,
+                    __('budget.telegram.transaction_undone'),
+                );
+
+                $lines = ['↩️ '.e(__('budget.telegram.transaction_undone'))];
+
+                if ($account instanceof Account) {
+                    $lines[] = e($account->name).': <b>'.e(MoneyFormatter::format($account->balance, $account->currency)).'</b>';
+                }
+
+                $this->telegramClient->sendMessage(
+                    $chatId,
+                    implode("\n", $lines),
+                    replyMarkup: $this->mainMenuKeyboard(),
+                );
+
+                return;
+            }
+
+            $this->telegramClient->answerCallbackQuery($callbackQueryId);
+        });
+    }
+
+    private function resolveCommand(string $text): string
+    {
+        $normalized = trim($text);
+        $firstWord = mb_strtolower(strtok($normalized, ' ') ?: '', 'UTF-8');
+
+        if (str_starts_with($firstWord, '/')) {
+            return explode('@', $firstWord)[0];
+        }
+
+        $buttonMap = [
+            '💰 Баланс' => '/balance',
+            '💰 Balance' => '/balance',
+            '📊 Бюджети' => '/budgets',
+            '📊 Budgets' => '/budgets',
+            '📈 Звіт' => '/report',
+            '📈 Report' => '/report',
+            '❓ Допомога' => '/help',
+            '❓ Help' => '/help',
+        ];
+
+        return $buttonMap[$normalized] ?? $firstWord;
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function mainMenuKeyboard(): array
+    {
+        return [
+            'keyboard' => [
+                [
+                    ['text' => __('budget.telegram.btn_balance')],
+                    ['text' => __('budget.telegram.btn_budgets')],
+                ],
+                [
+                    ['text' => __('budget.telegram.btn_report')],
+                    ['text' => __('budget.telegram.btn_help')],
+                ],
+            ],
+            'resize_keyboard' => true,
+            'is_persistent' => true,
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    public function reportInlineKeyboard(): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => __('budget.telegram.btn_report_today'), 'callback_data' => 'report:today'],
+                    ['text' => __('budget.telegram.btn_report_week'), 'callback_data' => 'report:week'],
+                    ['text' => __('budget.telegram.btn_report_month'), 'callback_data' => 'report:month'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    private function undoTransactionInlineKeyboard(int $transactionId): array
+    {
+        return [
+            'inline_keyboard' => [
+                [
+                    ['text' => __('budget.telegram.btn_undo_transaction'), 'callback_data' => "tx:undo:{$transactionId}"],
+                ],
+            ],
+        ];
     }
 
     /**

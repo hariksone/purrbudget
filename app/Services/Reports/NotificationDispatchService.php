@@ -50,7 +50,19 @@ class NotificationDispatchService
 
             if (($force || $user->telegram_reports_enabled) && $user->hasTelegramLinked() && $this->telegramClient->isConfigured()) {
                 $message = $this->budgetReportService->formatTelegramMessage($summary);
-                $telegramSent = $this->telegramClient->sendMessage((string) $user->telegram_chat_id, $message);
+                $telegramSent = $this->telegramClient->sendMessage(
+                    (string) $user->telegram_chat_id,
+                    $message,
+                    replyMarkup: [
+                        'inline_keyboard' => [
+                            [
+                                ['text' => __('budget.telegram.btn_report_today'), 'callback_data' => 'report:today'],
+                                ['text' => __('budget.telegram.btn_report_week'), 'callback_data' => 'report:week'],
+                                ['text' => __('budget.telegram.btn_report_month'), 'callback_data' => 'report:month'],
+                            ],
+                        ],
+                    ],
+                );
             }
 
             if (($emailSent || $telegramSent) && in_array($sentAtColumn, ['last_report_sent_at', 'last_daily_report_sent_at'], true)) {
@@ -151,12 +163,27 @@ class NotificationDispatchService
         }
 
         return $this->withLocale($user->preferredLocale(), function () use ($transaction, $user): ?string {
-            $monthStart = $transaction->happened_at->copy()->startOfMonth();
-            $monthEnd = $transaction->happened_at->copy()->endOfMonth();
+            $timezone = $user->preferredTimezone();
+            $monthStart = $transaction->happened_at->copy()->timezone($timezone)->startOfMonth()->utc();
+            $monthEnd = $transaction->happened_at->copy()->timezone($timezone)->endOfMonth()->utc();
+            $transactionCurrency = strtoupper((string) ($transaction->account?->currency ?? 'UAH'));
+            $transactionSystemKey = $transaction->category?->system_key;
 
             $matchingItem = $this->budgetProgressService
-                ->progressForUser($user, $monthStart, $monthEnd, null, (int) $transaction->category_id)
-                ->first(fn (array $item): bool => strtoupper((string) $item['budget']->currency) === strtoupper((string) ($transaction->account?->currency ?? 'UAH')));
+                ->progressForUser($user, $monthStart, $monthEnd)
+                ->first(function (array $item) use ($transaction, $transactionCurrency, $transactionSystemKey): bool {
+                    if (strtoupper((string) $item['budget']->currency) !== $transactionCurrency) {
+                        return false;
+                    }
+
+                    if ((int) $item['budget']->category_id === (int) $transaction->category_id) {
+                        return true;
+                    }
+
+                    return filled($transactionSystemKey)
+                        && $item['budget']->family_id !== null
+                        && $item['budget']->category?->system_key === $transactionSystemKey;
+                });
 
             if ($matchingItem === null || ! in_array($matchingItem['status'], ['warning', 'exceeded'], true)) {
                 return null;

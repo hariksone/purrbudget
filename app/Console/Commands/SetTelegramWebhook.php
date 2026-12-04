@@ -18,6 +18,20 @@ class SetTelegramWebhook extends Command
 
         $telegramClient->setWebhook($url, is_string($secret) ? $secret : null);
 
+        $telegramClient->setMyCommands([
+            ['command' => 'balance', 'description' => 'Account balances'],
+            ['command' => 'budgets', 'description' => 'Monthly budgets'],
+            ['command' => 'report', 'description' => 'Financial report'],
+            ['command' => 'help', 'description' => 'Quick logging & commands'],
+        ]);
+
+        $telegramClient->setMyCommands([
+            ['command' => 'balance', 'description' => 'Баланс рахунків'],
+            ['command' => 'budgets', 'description' => 'Бюджети на місяць'],
+            ['command' => 'report', 'description' => 'Фінансовий звіт'],
+            ['command' => 'help', 'description' => 'Швидкий запис і команди'],
+        ], languageCode: 'uk');
+
         $this->info("Telegram webhook registered at {$url}.");
 
         return self::SUCCESS;

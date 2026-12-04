@@ -9,6 +9,11 @@
         <h2 style="margin: 0 0 8px; color: #4d7c3f;">
             {{ __('budget.reports.title', ['from' => $summary['period_from'], 'to' => $summary['period_to']]) }}
         </h2>
+        @if (! empty($summary['family_name']))
+            <p style="margin: 0 0 8px; color: #4d7c3f; font-size: 13px; font-weight: 600;">
+                👨‍👩‍👧 {{ $summary['family_name'] }}
+            </p>
+        @endif
         <p style="margin: 0 0 20px; color: #57534e; font-size: 14px;">
             {{ __('budget.reports.greeting', ['name' => $user->name]) }}
         </p>

@@ -2,9 +2,9 @@
 
 namespace App\Filament\Pages\Auth;
 
-use App\Models\Account;
 use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Reports\NotificationDispatchService;
 use App\Services\Telegram\TelegramAuthService;
 use App\Services\Users\DeleteUserAccountService;
@@ -22,7 +22,7 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Validation\Rule;
-use Illuminate\Validation\Rules\Exists;
+use Illuminate\Validation\Rules\In;
 use Prunacatalin\FilamentLocaleSwitcher\LocaleResolver;
 use Prunacatalin\FilamentLocaleSwitcher\LocaleSwitchPlugin;
 
@@ -93,13 +93,18 @@ class EditProfile extends BaseEditProfile
                         Select::make('telegram_default_account_id')
                             ->label(__('budget.telegram.default_account'))
                             ->helperText(__('budget.telegram.default_account_help'))
-                            ->options(fn (): array => Account::query()
-                                ->where('user_id', auth()->id())
-                                ->where('is_archived', false)
-                                ->orderBy('name')
-                                ->pluck('name', 'id')
+                            ->options(fn (): array => app(FamilyAccessService::class)
+                                ->writableAccountsQuery(auth()->id())
+                                ->where('accounts.is_archived', false)
+                                ->orderBy('accounts.name')
+                                ->pluck('accounts.name', 'accounts.id')
                                 ->all())
-                            ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
+                            ->rule(fn (): In => Rule::in(
+                                app(FamilyAccessService::class)
+                                    ->writableAccountsQuery(auth()->id())
+                                    ->pluck('accounts.id')
+                                    ->all(),
+                            ))
                             ->searchable()
                             ->preload(),
                         Select::make('report_frequency')
