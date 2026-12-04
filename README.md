@@ -49,7 +49,7 @@ PurrBudget is a personal finance and budget tracker built with Laravel and Filam
 - 2-step Monobank card and jar import wizards with encrypted token storage
 - Automatic pairing of internal transfers between your own connected Monobank cards
 - Re-syncs preserve your edited transaction categories, notes, and custom account names
-- Hourly background synchronization with unique queued jobs, retries, and Telegram failure alerts
+- Hourly scheduled synchronization with Telegram failure alerts
 
 ### Telegram Bot & Scheduled Reports
 - Quick mobile transaction logging directly in Telegram (e.g. `150 coffee`, `-120.50 groceries`, `+5000 freelance`) with automatic category rule matching and instant budget threshold alerts
@@ -146,21 +146,17 @@ TELEGRAM_WEBHOOK_SECRET=your-random-secret
 
 ### Scheduled Background Tasks
 
-Configure Laravel's scheduler and queue worker in production:
+All jobs run synchronously by default (`QUEUE_CONNECTION=sync`), so no `queue:work` daemon is required. Configure Laravel's scheduler in production:
 
 ```cron
 * * * * * cd /path/to/purrbudget && php artisan schedule:run >> /dev/null 2>&1
-```
-
-```bash
-php artisan queue:work
 ```
 
 Built-in scheduled commands (`routes/console.php`):
 
 | Command | Schedule | Purpose |
 | --- | --- | --- |
-| `monobank:dispatch-syncs` | Hourly | Queue sync jobs for connected Monobank accounts |
+| `monobank:dispatch-syncs` | Hourly | Synchronize connected Monobank accounts |
 | `currency:sync-rates` | Every 6 hours | Refresh currency exchange rates from Monobank API |
 | `recurring:process-due` | Daily at 08:00 | Create due automatic recurring transactions |
 | `reports:send-scheduled` | Daily at 09:00 | Send scheduled weekly/monthly Email & Telegram reports |
