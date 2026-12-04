@@ -5,24 +5,30 @@ namespace App\Filament\Resources\Transactions;
 use App\Filament\Resources\Transactions\Pages\CreateTransaction;
 use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\Pages\ManageTransactions;
+use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Family\FamilyAccessService;
 use App\Services\Transactions\TransactionFilterService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
 use Carbon\Carbon;
+use Closure;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
-use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
-use Filament\Forms\Components\Textarea;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\ToggleButtons;
+use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\Utilities\Set;
 use Filament\Schemas\Schema;
+use Filament\Support\Enums\Width;
 use Filament\Support\Facades\FilamentTimezone;
 use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Filters\Filter;
@@ -50,105 +56,298 @@ class TransactionResource extends Resource
     public static function form(Schema $schema): Schema
     {
         return $schema
-            ->components([
-                Hidden::make('type')
-                    ->default(fn (): string => in_array(request()->string('type')->toString(), ['expense', 'income', 'transfer'], true)
-                        ? request()->string('type')->toString()
-                        : 'expense')
-                    ->in(['expense', 'income', 'transfer'])
-                    ->required(),
-                Select::make('account_id')
-                    ->label(__('budget.accounts.single'))
-                    ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
-                    ->relationship(
-                        'account',
-                        'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query->whereIn(
-                            'id',
-                            app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->select('id'),
-                        ),
-                    )
-                    ->rule(fn (): In => Rule::in(
-                        app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->pluck('id')->all(),
-                    ))
-                    ->searchable()
-                    ->preload()
-                    ->live()
-                    ->required(),
-                Select::make('transfer_destination_account_id')
-                    ->label(__('budget.transactions.destination_account'))
-                    ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
-                    ->relationship(
-                        'transferDestinationAccount',
-                        'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query->whereIn(
-                            'id',
-                            app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->select('id'),
-                        ),
-                    )
-                    ->rule(fn (): In => Rule::in(
-                        app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->pluck('id')->all(),
-                    ))
-                    ->different('account_id')
-                    ->searchable()
-                    ->preload()
-                    ->live()
-                    ->required(fn (Get $get): bool => $get('type') === 'transfer')
-                    ->hidden(fn (Get $get): bool => $get('type') !== 'transfer'),
-                Select::make('category_id')
-                    ->label(__('budget.categories.single'))
-                    ->relationship(
-                        'category',
-                        'name',
-                        modifyQueryUsing: fn (Builder $query, ?Transaction $record): Builder => $query->where(function (Builder $catQuery) use ($record): void {
-                            $catQuery->where('user_id', auth()->id());
+            ->components(static::formComponents());
+    }
 
-                            if ($record?->category_id !== null) {
-                                $catQuery->orWhereKey($record->category_id);
-                            }
-                        }),
-                    )
-                    ->rule(function (?Transaction $record): Exists {
-                        $rule = Rule::exists('categories', 'id');
+    /**
+     * @return array<int, Component>
+     */
+    public static function formComponents(): array
+    {
+        return [
+            ToggleButtons::make('type')
+                ->hiddenLabel()
+                ->options([
+                    'expense' => __('budget.transaction_types.expense'),
+                    'income' => __('budget.transaction_types.income'),
+                    'transfer' => __('budget.transaction_types.transfer'),
+                ])
+                ->icons([
+                    'expense' => 'heroicon-m-minus-circle',
+                    'income' => 'heroicon-m-plus-circle',
+                    'transfer' => 'heroicon-m-arrows-right-left',
+                ])
+                ->colors([
+                    'expense' => 'danger',
+                    'income' => 'success',
+                    'transfer' => 'gray',
+                ])
+                ->grouped()
+                ->fullWidth()
+                ->default(fn (): string => in_array(request()->string('type')->toString(), ['expense', 'income', 'transfer'], true)
+                    ? request()->string('type')->toString()
+                    : 'expense')
+                ->disabled(fn (?Transaction $record = null, ?string $operation = null): bool => static::hasLockedMonobankFields($record, $operation))
+                ->live()
+                ->afterStateUpdated(function (?string $state, Set $set, Get $get): void {
+                    if ($state === 'transfer') {
+                        $set('category_id', null);
 
-                        if ($record === null || (int) $record->user_id === (int) auth()->id()) {
-                            $rule->where('user_id', auth()->id());
-                        } else {
-                            $rule->whereIn('user_id', [auth()->id(), $record->user_id]);
+                        return;
+                    }
+
+                    $categoryId = $get('category_id');
+
+                    if (filled($categoryId) && in_array($state, ['expense', 'income'], true)) {
+                        $categoryType = Category::query()->whereKey((int) $categoryId)->value('type');
+
+                        if ($categoryType !== null && $categoryType !== $state) {
+                            $set('category_id', null);
                         }
+                    }
+                })
+                ->in(['expense', 'income', 'transfer'])
+                ->required()
+                ->columnSpanFull(),
+            TextInput::make('amount')
+                ->label(__('budget.common.amount'))
+                ->autofocus()
+                ->disabled(fn (?Transaction $record = null, ?string $operation = null): bool => static::hasLockedMonobankFields($record, $operation))
+                ->numeric()
+                ->minValue(0.01)
+                ->rule('gt:0')
+                ->extraInputAttributes([
+                    'inputmode' => 'decimal',
+                    'step' => '0.01',
+                    'placeholder' => '0.00',
+                    'class' => 'mur-amount-input',
+                ])
+                ->suffix(fn (Get $get): string => static::accountCurrencyFor($get('account_id')))
+                ->live(onBlur: true)
+                ->required(),
+            Select::make('account_id')
+                ->label(__('budget.accounts.single'))
+                ->disabled(fn (?Transaction $record = null, ?string $operation = null): bool => static::hasLockedMonobankFields($record, $operation))
+                ->default(fn (): ?int => static::defaultAccountId())
+                ->options(fn (?Transaction $record = null): array => static::writableAccountOptions($record?->account_id))
+                ->rule(fn (?Transaction $record = null): In => Rule::in(
+                    array_keys(static::writableAccountOptions($record?->account_id)),
+                ))
+                ->searchable()
+                ->live()
+                ->required(),
+            Select::make('transfer_destination_account_id')
+                ->label(__('budget.transactions.destination_account'))
+                ->disabled(fn (?Transaction $record = null, ?string $operation = null): bool => static::hasLockedMonobankFields($record, $operation))
+                ->options(fn (?Transaction $record = null): array => static::writableAccountOptions($record?->transfer_destination_account_id))
+                ->rule(fn (?Transaction $record = null): In => Rule::in(
+                    array_keys(static::writableAccountOptions($record?->transfer_destination_account_id)),
+                ))
+                ->different('account_id')
+                ->searchable()
+                ->live()
+                ->required(fn (Get $get): bool => $get('type') === 'transfer')
+                ->hidden(fn (Get $get): bool => $get('type') !== 'transfer'),
+            TextInput::make('destination_amount')
+                ->label(__('budget.transactions.destination_amount'))
+                ->helperText(fn (Get $get): ?string => static::crossCurrencyHint($get))
+                ->disabled(fn (?Transaction $record = null, ?string $operation = null): bool => static::hasLockedMonobankFields($record, $operation))
+                ->numeric()
+                ->minValue(0.01)
+                ->rule('gt:0')
+                ->extraInputAttributes([
+                    'inputmode' => 'decimal',
+                    'step' => '0.01',
+                    'placeholder' => '0.00',
+                ])
+                ->suffix(fn (Get $get): string => static::accountCurrencyFor($get('transfer_destination_account_id')))
+                ->required(fn (Get $get): bool => static::isCrossCurrencyTransfer($get))
+                ->visible(fn (Get $get): bool => static::isCrossCurrencyTransfer($get)),
+            Select::make('category_id')
+                ->label(__('budget.categories.single'))
+                ->options(fn (Get $get, ?Transaction $record = null): array => static::categoryOptionsForType($get('type'), $record))
+                ->rule(function (?Transaction $record = null): Exists {
+                    $rule = Rule::exists('categories', 'id');
 
-                        return $rule;
-                    })
-                    ->getOptionLabelFromRecordUsing(fn (Category $record): string => $record->display_name)
-                    ->searchable()
-                    ->preload(),
-                TextInput::make('amount')
-                    ->label(__('budget.common.amount'))
-                    ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
-                    ->numeric()
-                    ->minValue(0.01)
-                    ->rule('gt:0')
-                    ->live(onBlur: true)
-                    ->required(),
-                TextInput::make('destination_amount')
-                    ->label(__('budget.transactions.destination_amount'))
-                    ->helperText(fn (Get $get): ?string => static::crossCurrencyHint($get))
-                    ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
-                    ->numeric()
-                    ->minValue(0.01)
-                    ->rule('gt:0')
-                    ->required(fn (Get $get): bool => static::isCrossCurrencyTransfer($get))
-                    ->visible(fn (Get $get): bool => static::isCrossCurrencyTransfer($get)),
-                DateTimePicker::make('happened_at')
-                    ->label(__('budget.common.date'))
-                    ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
-                    ->default(fn () => now())
-                    ->required(),
-                Textarea::make('note')
-                    ->label(__('budget.common.note'))
-                    ->rows(3)
-                    ->columnSpanFull(),
-            ]);
+                    if ($record === null || (int) $record->user_id === (int) auth()->id()) {
+                        $rule->where('user_id', auth()->id());
+                    } else {
+                        $rule->whereIn('user_id', [auth()->id(), $record->user_id]);
+                    }
+
+                    return $rule;
+                })
+                ->searchable()
+                ->hidden(fn (Get $get): bool => $get('type') === 'transfer'),
+            TextInput::make('note')
+                ->label(__('budget.common.note'))
+                ->placeholder(__('budget.transactions.note_placeholder'))
+                ->maxLength(255),
+            DateTimePicker::make('happened_at')
+                ->label(__('budget.common.date'))
+                ->disabled(fn (?Transaction $record = null, ?string $operation = null): bool => static::hasLockedMonobankFields($record, $operation))
+                ->default(fn () => now())
+                ->required(),
+        ];
+    }
+
+    public static function makeQuickCreateAction(?Closure $afterCreate = null): Action
+    {
+        return Action::make('createTransaction')
+            ->label(__('budget.transactions.add_short'))
+            ->icon('heroicon-m-plus')
+            ->color('primary')
+            ->modalHeading(__('budget.transactions.add_action'))
+            ->modalSubmitActionLabel(__('budget.common.save'))
+            ->modalWidth(Width::Large)
+            ->schema(static::formComponents())
+            ->action(function (array $data) use ($afterCreate): void {
+                $transaction = Transaction::query()->create(static::prepareCreateData($data));
+
+                Notification::make()
+                    ->title(__('budget.transactions.created_notification'))
+                    ->success()
+                    ->send();
+
+                if ($afterCreate !== null) {
+                    $afterCreate($transaction);
+                }
+            });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    public static function prepareCreateData(array $data): array
+    {
+        $actorId = auth()->id();
+        $accountOwnerId = isset($data['account_id'])
+            ? Account::query()->whereKey($data['account_id'])->value('user_id')
+            : null;
+
+        $data['user_id'] = $accountOwnerId ?? $actorId;
+        $data['created_by'] = $actorId;
+
+        if (($data['type'] ?? 'expense') === 'transfer') {
+            $data['category_id'] = null;
+        } else {
+            $data['transfer_destination_account_id'] = null;
+            $data['destination_amount'] = null;
+        }
+
+        return $data;
+    }
+
+    public static function defaultAccountId(): ?int
+    {
+        $user = auth()->user();
+
+        if (! $user instanceof User) {
+            return null;
+        }
+
+        $writableActiveIds = app(FamilyAccessService::class)
+            ->writableAccountsQuery($user)
+            ->where('is_archived', false)
+            ->orderByRaw('CASE WHEN sync_source IS NULL THEN 0 ELSE 1 END')
+            ->orderBy('id')
+            ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->all();
+
+        if ($writableActiveIds === []) {
+            return null;
+        }
+
+        $lastUsedAccountId = Transaction::query()
+            ->where('created_by', $user->getKey())
+            ->whereIn('account_id', $writableActiveIds)
+            ->latest('id')
+            ->value('account_id');
+
+        if (is_numeric($lastUsedAccountId)) {
+            return (int) $lastUsedAccountId;
+        }
+
+        if ($user->telegram_default_account_id !== null && in_array((int) $user->telegram_default_account_id, $writableActiveIds, true)) {
+            return (int) $user->telegram_default_account_id;
+        }
+
+        return $writableActiveIds[0];
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected static function writableAccountOptions(?int $includeAccountId = null): array
+    {
+        $accounts = app(FamilyAccessService::class)
+            ->writableAccountsQuery(auth()->id())
+            ->where(function (Builder $query) use ($includeAccountId): void {
+                $query->where('is_archived', false);
+
+                if ($includeAccountId !== null) {
+                    $query->orWhereKey($includeAccountId);
+                }
+            })
+            ->orderBy('name')
+            ->get(['id', 'name', 'currency']);
+
+        return $accounts
+            ->mapWithKeys(static fn (Account $account): array => [
+                (int) $account->getKey() => $account->name,
+            ])
+            ->all();
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    protected static function categoryOptionsForType(?string $type, ?Transaction $record = null): array
+    {
+        $query = Category::query()
+            ->where(function (Builder $catQuery) use ($record): void {
+                $catQuery->where('user_id', auth()->id());
+
+                if ($record?->category_id !== null) {
+                    $catQuery->orWhereKey($record->category_id);
+                }
+            });
+
+        if (in_array($type, ['expense', 'income'], true)) {
+            $query->where(function (Builder $typeQuery) use ($type, $record): void {
+                $typeQuery->where('type', $type);
+
+                if ($record?->category_id !== null) {
+                    $typeQuery->orWhereKey($record->category_id);
+                }
+            });
+        }
+
+        return $query
+            ->orderBy('name')
+            ->get()
+            ->mapWithKeys(static fn (Category $category): array => [
+                (int) $category->getKey() => $category->display_name,
+            ])
+            ->all();
+    }
+
+    protected static function accountCurrencyFor(mixed $accountId): string
+    {
+        if (blank($accountId)) {
+            $user = auth()->user();
+
+            return $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
+        }
+
+        $currency = app(FamilyAccessService::class)
+            ->accessibleAccountsQuery(auth()->id())
+            ->whereKey((int) $accountId)
+            ->value('currency');
+
+        return strtoupper((string) ($currency ?: 'UAH'));
     }
 
     public static function table(Table $table): Table
@@ -413,7 +612,7 @@ class TransactionResource extends Resource
         return implode(' · ', $parts);
     }
 
-    public static function hasLockedMonobankFields(?Transaction $transaction, string $operation): bool
+    public static function hasLockedMonobankFields(?Transaction $transaction, ?string $operation = null): bool
     {
         return $operation === 'edit' && $transaction?->external_source === 'monobank';
     }

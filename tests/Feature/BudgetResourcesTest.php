@@ -1,10 +1,12 @@
 <?php
 
+use App\Filament\Pages\Dashboard;
 use App\Filament\Resources\Accounts\Pages\ManageAccounts;
 use App\Filament\Resources\Categories\CategoryResource;
 use App\Filament\Resources\Categories\Pages\ManageCategories;
 use App\Filament\Resources\Transactions\Pages\CreateTransaction;
 use App\Filament\Resources\Transactions\Pages\EditTransaction;
+use App\Filament\Resources\Transactions\Pages\ManageTransactions;
 use App\Filament\Resources\Transactions\TransactionResource;
 use App\Models\Account;
 use App\Models\Category;
@@ -395,4 +397,63 @@ test('creating accounts and categories assigns authenticated user ownership serv
     $category = Category::query()->where('name', 'Custom Books')->firstOrFail();
 
     expect($category->user_id)->toBe($user->id);
+});
+
+test('user can quickly add expense and income via modal with smart default account selection', function () {
+    $user = User::factory()->create();
+    $cashAccount = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Готівка',
+        'currency' => 'UAH',
+        'opening_balance' => 1000,
+        'balance' => 1000,
+    ]);
+    $cardAccount = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Картка',
+        'currency' => 'UAH',
+        'opening_balance' => 2000,
+        'balance' => 2000,
+    ]);
+
+    $expenseCategory = Category::query()->where('user_id', $user->id)->where('type', 'expense')->firstOrFail();
+    $incomeCategory = Category::query()->where('user_id', $user->id)->where('type', 'income')->firstOrFail();
+
+    $this->actingAs($user);
+
+    // Quick expense on Transactions page: default account (first active) is preselected automatically
+    Livewire::test(ManageTransactions::class)
+        ->callAction('createTransaction', [
+            'amount' => 125.50,
+            'category_id' => $expenseCategory->id,
+            'note' => 'Кава',
+        ])
+        ->assertHasNoActionErrors();
+
+    expect((float) $cashAccount->fresh()->balance)->toBe(874.5)
+        ->and(TransactionResource::defaultAccountId())->toBe($cashAccount->id);
+
+    // Quick income on Card switches last-used default account to Card
+    Livewire::test(ManageTransactions::class)
+        ->callAction('createTransaction', [
+            'type' => 'income',
+            'account_id' => $cardAccount->id,
+            'amount' => 500,
+            'category_id' => $incomeCategory->id,
+            'note' => 'Бонус',
+        ])
+        ->assertHasNoActionErrors();
+
+    expect((float) $cardAccount->fresh()->balance)->toBe(2500.0)
+        ->and(TransactionResource::defaultAccountId())->toBe($cardAccount->id);
+
+    // Quick expense from Dashboard automatically uses last-used account (Card)
+    Livewire::test(Dashboard::class)
+        ->callAction('createTransaction', [
+            'amount' => 100,
+            'note' => 'Таксі',
+        ])
+        ->assertHasNoActionErrors();
+
+    expect((float) $cardAccount->fresh()->balance)->toBe(2400.0);
 });

@@ -6,7 +6,6 @@ use App\Filament\Resources\Transactions\TransactionResource;
 use App\Models\Category;
 use App\Services\Family\FamilyAccessService;
 use BackedEnum;
-use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
@@ -25,10 +24,17 @@ use Filament\View\PanelsIconAlias;
 use Filament\Widgets\Widget;
 use Filament\Widgets\WidgetConfiguration;
 use Illuminate\Contracts\Support\Htmlable;
+use Livewire\Attributes\On;
 
 class Dashboard extends Page
 {
     use HasFiltersAction, HasFiltersForm;
+
+    #[On('open-quick-transaction')]
+    public function openQuickTransaction(): void
+    {
+        $this->mountAction('createTransaction');
+    }
 
     protected static string $routePath = '/';
 
@@ -90,16 +96,7 @@ class Dashboard extends Page
     protected function getHeaderActions(): array
     {
         return [
-            Action::make('quickExpense')
-                ->label(__('budget.transactions.add_expense'))
-                ->icon('heroicon-m-minus-circle')
-                ->color('danger')
-                ->url(fn (): string => TransactionResource::getUrl('create', ['type' => 'expense'])),
-            Action::make('quickIncome')
-                ->label(__('budget.transactions.add_income'))
-                ->icon('heroicon-m-plus-circle')
-                ->color('success')
-                ->url(fn (): string => TransactionResource::getUrl('create', ['type' => 'income'])),
+            TransactionResource::makeQuickCreateAction(fn () => $this->redirect(static::getUrl(), navigate: true)),
             FilterAction::make()
                 ->schema([
                     Select::make('scope')
