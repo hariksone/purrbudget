@@ -44,7 +44,7 @@ PurrBudget is a personal and family finance tracker built with Laravel and Filam
 - 2-step Monobank card and jar import wizards with encrypted token storage
 - Automatic pairing of internal transfers between your own connected Monobank cards
 - Re-syncs preserve your edited transaction categories, notes, and custom account names
-- Hourly scheduled synchronization with Telegram failure alerts
+- Every-5-minute scheduled synchronization with per-token rate-limit protection and Telegram failure alerts
 
 ### Telegram Bot & Scheduled Reports
 - Quick mobile transaction logging directly in Telegram (e.g. `150 coffee`, `-120.50 groceries`, `+5000 freelance`) with automatic category rule matching, instant budget threshold alerts, and an inline **`↩️ Undo`** button
@@ -152,7 +152,7 @@ Built-in scheduled commands (`routes/console.php`):
 
 | Command | Schedule | Purpose |
 | --- | --- | --- |
-| `monobank:dispatch-syncs` | Hourly | Synchronize connected Monobank accounts |
+| `monobank:dispatch-syncs` | Every 5 minutes | Synchronize connected Monobank accounts (rate-limit safe per token) |
 | `currency:sync-rates` | Every 6 hours | Refresh currency exchange rates from Monobank API |
 | `recurring:process-due` | Daily at 08:00 | Create due automatic recurring transactions |
 | `reports:send-scheduled` | Every minute | Send due daily/weekly/monthly Email & Telegram reports at each user's configured time |
