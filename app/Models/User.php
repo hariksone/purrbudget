@@ -27,6 +27,7 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
     'timezone',
     'phone',
     'password',
+    'has_password',
     'base_currency',
     'telegram_id',
     'telegram_username',
@@ -131,6 +132,12 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
 
     protected static function booted(): void
     {
+        static::creating(function (User $user): void {
+            if ($user->has_password === null && ! $user->hasDeliverableEmail()) {
+                $user->has_password = false;
+            }
+        });
+
         static::created(function (User $user): void {
             app(UserCategoryService::class)->ensureDefaultCategories($user);
         });
@@ -196,6 +203,11 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
         return filled($this->email) && ! str_ends_with(strtolower((string) $this->email), '@telegram.purrbudget.local');
     }
 
+    public function hasPassword(): bool
+    {
+        return (bool) ($this->has_password ?? $this->hasDeliverableEmail());
+    }
+
     public function preferredBaseCurrency(): string
     {
         return strtoupper(trim((string) ($this->base_currency ?? 'UAH'))) ?: 'UAH';
@@ -239,6 +251,7 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
         return [
             'email_verified_at' => 'datetime',
             'password' => 'hashed',
+            'has_password' => 'boolean',
             'telegram_linked_at' => 'datetime',
             'email_reports_enabled' => 'boolean',
             'telegram_reports_enabled' => 'boolean',

@@ -186,6 +186,7 @@ return [
     ],
     'profile' => [
         'phone' => 'Phone',
+        'telegram_email_help' => 'A placeholder Telegram email is currently used. Add your real email to receive reports or set up email sign-in.',
         'language' => 'Website & Bot Language',
         'language_help' => 'Used for the PurrBudget interface, Telegram bot, alerts, and reports.',
         'timezone' => 'Timezone',

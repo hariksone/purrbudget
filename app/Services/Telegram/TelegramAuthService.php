@@ -246,6 +246,7 @@ class TelegramAuthService
             'timezone' => User::DEFAULT_TIMEZONE,
             'phone' => $phoneAvailable ? $phone : null,
             'password' => Str::password(32),
+            'has_password' => false,
             'base_currency' => 'UAH',
             'telegram_id' => $telegramId,
             'telegram_username' => $username,

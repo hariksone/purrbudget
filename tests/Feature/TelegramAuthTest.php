@@ -273,3 +273,74 @@ test('authenticated user can link via bot deep link and unlink telegram without 
     expect($user->fresh()->telegram_id)->toBeNull()
         ->and($user->fresh()->telegram_chat_id)->toBeNull();
 });
+
+test('telegram-registered user can add email and set initial password without current password', function () {
+    $telegramUser = app(TelegramAuthService::class)->authenticateOrRegister([
+        'id' => '919191',
+        'chat_id' => '919191',
+        'username' => 'no_pass_user',
+        'first_name' => 'Іван',
+        'phone' => '+380991112233',
+    ]);
+
+    expect($telegramUser->hasPassword())->toBeFalse()
+        ->and($telegramUser->hasDeliverableEmail())->toBeFalse();
+
+    $this->actingAs($telegramUser);
+
+    // Step 1: Add real email without being asked for a current password
+    Livewire::test(EditProfile::class)
+        ->fillForm([
+            'name' => $telegramUser->name,
+            'email' => 'ivan@example.com',
+            'locale' => 'uk',
+            'timezone' => 'Europe/Kyiv',
+            'base_currency' => 'UAH',
+            'report_frequency' => 'weekly',
+            'report_send_time' => '09:00',
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $telegramUser->refresh();
+
+    expect($telegramUser->email)->toBe('ivan@example.com')
+        ->and($telegramUser->hasDeliverableEmail())->toBeTrue()
+        ->and($telegramUser->hasPassword())->toBeFalse();
+
+    // Step 2: Set an initial password later, still without needing a current password
+    Livewire::test(EditProfile::class)
+        ->fillForm([
+            'name' => $telegramUser->name,
+            'email' => 'ivan@example.com',
+            'locale' => 'uk',
+            'timezone' => 'Europe/Kyiv',
+            'base_currency' => 'UAH',
+            'report_frequency' => 'weekly',
+            'report_send_time' => '09:00',
+            'password' => 'MyNewPassword123!',
+            'passwordConfirmation' => 'MyNewPassword123!',
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $telegramUser->refresh();
+
+    expect($telegramUser->hasPassword())->toBeTrue();
+
+    // Step 3: Once a password is set, changing email now requires currentPassword
+    Livewire::test(EditProfile::class)
+        ->fillForm([
+            'name' => $telegramUser->name,
+            'email' => 'ivan.second@example.com',
+            'locale' => 'uk',
+            'timezone' => 'Europe/Kyiv',
+            'base_currency' => 'UAH',
+            'report_frequency' => 'weekly',
+            'report_send_time' => '09:00',
+        ])
+        ->call('save')
+        ->assertHasFormErrors(['currentPassword']);
+
+    expect($telegramUser->fresh()->email)->toBe('ivan@example.com');
+});

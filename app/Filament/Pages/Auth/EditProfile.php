@@ -17,6 +17,7 @@ use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
+use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
@@ -144,6 +145,56 @@ class EditProfile extends BaseEditProfile
                             ->label(__('budget.reports.monobank_failures_enabled')),
                     ]),
             ]);
+    }
+
+    protected function getEmailFormComponent(): Component
+    {
+        return parent::getEmailFormComponent()
+            ->helperText(function (): ?string {
+                $user = $this->getUser();
+
+                if ($user instanceof User && ! $user->hasDeliverableEmail()) {
+                    return __('budget.profile.telegram_email_help');
+                }
+
+                return null;
+            });
+    }
+
+    protected function getCurrentPasswordFormComponent(): Component
+    {
+        return parent::getCurrentPasswordFormComponent()
+            ->visible(function (Get $get): bool {
+                $user = $this->getUser();
+
+                if (! $user instanceof User || ! $user->hasPassword()) {
+                    return false;
+                }
+
+                return filled($get('password')) || ($get('email') !== $user->getAttributeValue('email'));
+            })
+            ->required(function (Get $get): bool {
+                $user = $this->getUser();
+
+                if (! $user instanceof User || ! $user->hasPassword()) {
+                    return false;
+                }
+
+                return filled($get('password')) || ($get('email') !== $user->getAttributeValue('email'));
+            });
+    }
+
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeSave(array $data): array
+    {
+        if (filled($data['password'] ?? null)) {
+            $data['has_password'] = true;
+        }
+
+        return $data;
     }
 
     protected function beforeSave(): void
@@ -274,7 +325,7 @@ class EditProfile extends BaseEditProfile
                 ->schema(function (): array {
                     $user = $this->getUser();
 
-                    if ($user instanceof User && $user->hasDeliverableEmail()) {
+                    if ($user instanceof User && $user->hasPassword()) {
                         return [
                             TextInput::make('current_password')
                                 ->label(__('budget.profile.delete_account_password'))
