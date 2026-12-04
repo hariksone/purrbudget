@@ -3,6 +3,7 @@
 namespace App\Services\Telegram;
 
 use App\Models\Account;
+use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Budgets\BudgetProgressService;
@@ -142,6 +143,7 @@ class TelegramBotService
                 '/help' => $this->telegramClient->sendMessage($chatId, $this->helpMessage(), replyMarkup: $this->mainMenuKeyboard()),
                 '/balance' => $this->handleBalanceCommand($user, $chatId),
                 '/budgets' => $this->handleBudgetsCommand($user, $chatId),
+                '/goals' => $this->handleGoalsCommand($user, $chatId),
                 '/report' => $this->handleReportCommand($user, $chatId),
                 default => $this->handleQuickTransaction($user, $chatId, $text),
             };
@@ -481,6 +483,69 @@ class TelegramBotService
         $this->telegramClient->sendMessage($chatId, implode("\n", $lines), replyMarkup: $this->mainMenuKeyboard());
     }
 
+    private function handleGoalsCommand(User $user, string $chatId): void
+    {
+        $goals = $this->familyAccessService
+            ->accessibleSavingsGoalsQuery($user, 'all')
+            ->with('account')
+            ->orderBy('savings_goals.is_completed')
+            ->orderBy('savings_goals.name')
+            ->get();
+
+        if ($goals->isEmpty()) {
+            $this->telegramClient->sendMessage($chatId, e(__('budget.savings_goals.widget_empty')), replyMarkup: $this->mainMenuKeyboard());
+
+            return;
+        }
+
+        $familyName = $this->familyAccessService->membershipFor($user)?->family?->name;
+        $lines = ['<b>'.e(__('budget.savings_goals.plural')).'</b>'];
+
+        if (filled($familyName)) {
+            $lines[] = '👨‍👩‍👧 '.e($familyName);
+        }
+
+        $lines[] = '';
+
+        foreach ($goals as $goal) {
+            /** @var SavingsGoal $goal */
+            $current = $goal->effectiveCurrentAmount();
+            $target = round((float) $goal->target_amount, 2);
+            $currency = $goal->effectiveCurrency();
+            $percentage = $goal->progressPercentage();
+            $isDone = $goal->is_completed || $percentage >= 100;
+
+            $icon = $isDone ? '✅' : '🎯';
+            $familyPrefix = $goal->family_id !== null ? '👨‍👩‍👧 ' : '';
+            $lines[] = "{$icon} {$familyPrefix}<b>".e($goal->name).'</b>: '
+                .e(MoneyFormatter::format($current, $currency)).' / '
+                .e(MoneyFormatter::format($target, $currency))
+                .' ('.number_format($percentage, 0).'%)';
+
+            $filledBlocks = (int) round(min(100, max(0, $percentage)) / 10);
+            $bar = str_repeat('█', $filledBlocks).str_repeat('░', 10 - $filledBlocks);
+            $metaParts = [$bar];
+
+            $remaining = $goal->remainingAmount();
+
+            if (! $isDone && $remaining > 0) {
+                $metaParts[] = e(__('budget.savings_goals.left_to_save', [
+                    'amount' => MoneyFormatter::format($remaining, $currency),
+                ]));
+            }
+
+            if ($goal->target_date !== null) {
+                $metaParts[] = e(__('budget.savings_goals.target_date_short', [
+                    'date' => $goal->target_date->format('d.m.Y'),
+                ]));
+            }
+
+            $lines[] = implode(' · ', $metaParts);
+        }
+
+        $this->telegramClient->sendMessage($chatId, implode("\n", $lines), replyMarkup: $this->mainMenuKeyboard());
+    }
+
     private function handleReportCommand(User $user, string $chatId, string $period = 'month'): void
     {
         $timezone = $user->preferredTimezone();
@@ -607,6 +672,7 @@ class TelegramBotService
             e(__('budget.telegram.help_commands')),
             '• /balance — '.e(__('budget.accounts.plural')),
             '• /budgets — '.e(__('budget.budgets.plural')),
+            '• /goals — '.e(__('budget.savings_goals.plural')),
             '• /report — '.e(__('budget.reports.short_label')),
         ]);
     }
@@ -709,6 +775,8 @@ class TelegramBotService
             '💰 Balance' => '/balance',
             '📊 Бюджети' => '/budgets',
             '📊 Budgets' => '/budgets',
+            '🎯 Цілі' => '/goals',
+            '🎯 Goals' => '/goals',
             '📈 Звіт' => '/report',
             '📈 Report' => '/report',
             '❓ Допомога' => '/help',
@@ -728,6 +796,7 @@ class TelegramBotService
                 [
                     ['text' => __('budget.telegram.btn_balance')],
                     ['text' => __('budget.telegram.btn_budgets')],
+                    ['text' => __('budget.telegram.btn_goals')],
                 ],
                 [
                     ['text' => __('budget.telegram.btn_report')],

@@ -249,6 +249,7 @@ return [
         'help_commands' => 'Команди:',
         'btn_balance' => '💰 Баланс',
         'btn_budgets' => '📊 Бюджети',
+        'btn_goals' => '🎯 Цілі',
         'btn_report' => '📈 Звіт',
         'btn_help' => '❓ Допомога',
         'btn_report_today' => 'Сьогодні',

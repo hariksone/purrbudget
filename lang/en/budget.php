@@ -249,6 +249,7 @@ return [
         'help_commands' => 'Commands:',
         'btn_balance' => '💰 Balance',
         'btn_budgets' => '📊 Budgets',
+        'btn_goals' => '🎯 Goals',
         'btn_report' => '📈 Report',
         'btn_help' => '❓ Help',
         'btn_report_today' => 'Today',

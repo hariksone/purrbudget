@@ -4,6 +4,7 @@ use App\Models\Account;
 use App\Models\Budget;
 use App\Models\Category;
 use App\Models\CategoryRule;
+use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Family\FamilyService;
@@ -322,6 +323,26 @@ test('family member receives shared family balance, budgets, reports, and can lo
         'is_active' => true,
     ]);
 
+    SavingsGoal::factory()->create([
+        'user_id' => $owner->id,
+        'family_id' => $family->id,
+        'name' => 'Відпустка',
+        'target_amount' => 30000,
+        'current_amount' => 15000,
+        'currency' => 'UAH',
+        'target_date' => '2027-07-01',
+        'is_completed' => false,
+    ]);
+    SavingsGoal::factory()->create([
+        'user_id' => $owner->id,
+        'family_id' => null,
+        'name' => 'Приватна ціль',
+        'target_amount' => 10000,
+        'current_amount' => 5000,
+        'currency' => 'UAH',
+        'is_completed' => false,
+    ]);
+
     Transaction::factory()->create([
         'user_id' => $owner->id,
         'account_id' => $sharedAccount->id,
@@ -341,7 +362,7 @@ test('family member receives shared family balance, budgets, reports, and can lo
         'happened_at' => now(),
     ]);
 
-    foreach (['/balance', '/budgets', '/report', '150 кава'] as $message) {
+    foreach (['/balance', '/budgets', '🎯 Цілі', '/report', '150 кава'] as $message) {
         $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'valid-secret')
             ->postJson(route('webhooks.telegram'), [
                 'message' => [
@@ -363,6 +384,15 @@ test('family member receives shared family balance, budgets, reports, and can lo
     Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '808001'
         && str_contains((string) $request['text'], '1 200.00')
         && str_contains((string) $request['text'], '5 000.00'));
+
+    // Goals shows shared family goal with progress bar & excludes owner's private goal
+    Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '808001'
+        && str_contains((string) $request['text'], 'Відпустка')
+        && str_contains((string) $request['text'], '15 000.00')
+        && str_contains((string) $request['text'], '30 000.00')
+        && str_contains((string) $request['text'], '50%')
+        && str_contains((string) $request['text'], '01.07.2027')
+        && ! str_contains((string) $request['text'], 'Приватна ціль'));
 
     // Report shows family expenses (1200) and excludes owner's private expense (7777)
     Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '808001'
