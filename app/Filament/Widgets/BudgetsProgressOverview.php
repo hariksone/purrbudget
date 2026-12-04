@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Models\Budget;
 use App\Services\Budgets\BudgetProgressService;
+use App\Services\Family\FamilyAccessService;
 use Carbon\Carbon;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\Widget;
@@ -27,8 +28,8 @@ class BudgetsProgressOverview extends Widget
             return false;
         }
 
-        return Budget::query()
-            ->where('user_id', $userId)
+        return app(FamilyAccessService::class)
+            ->accessibleBudgetsQuery($userId)
             ->where('is_active', true)
             ->exists();
     }
@@ -66,6 +67,9 @@ class BudgetsProgressOverview extends Widget
 
         $accountId = filled($filters['account_id'] ?? null) ? (int) $filters['account_id'] : null;
         $categoryId = filled($filters['category_id'] ?? null) ? (int) $filters['category_id'] : null;
+        $scope = in_array($filters['scope'] ?? null, ['all', 'mine', 'family'], true)
+            ? (string) $filters['scope']
+            : 'all';
 
         return [
             'items' => app(BudgetProgressService::class)->progressForUser(
@@ -74,6 +78,7 @@ class BudgetsProgressOverview extends Widget
                 $periodEnd,
                 $accountId,
                 $categoryId,
+                $scope,
             ),
         ];
     }

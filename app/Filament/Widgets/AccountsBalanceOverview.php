@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets;
 
 use App\Models\Account;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Monobank\MonobankSyncService;
 use Filament\Notifications\Notification;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
@@ -60,8 +61,12 @@ class AccountsBalanceOverview extends Widget
      */
     protected function getViewData(): array
     {
-        $accounts = Account::query()
-            ->where('user_id', auth()->id())
+        $scope = $this->filters['scope'] ?? 'all';
+        $normalizedScope = in_array($scope, ['all', 'mine', 'family'], true) ? $scope : 'all';
+
+        $accounts = app(FamilyAccessService::class)
+            ->accessibleAccountsQuery(auth()->id(), $normalizedScope)
+            ->with('user')
             ->when(
                 filled($this->filters['account_id'] ?? null),
                 fn (Builder $query): Builder => $query->whereKey($this->filters['account_id']),

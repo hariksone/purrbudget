@@ -2,9 +2,9 @@
 
 namespace App\Filament\Widgets;
 
-use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Family\FamilyAccessService;
 use Carbon\Carbon;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
@@ -60,20 +60,24 @@ class CashflowTrendChart extends ChartWidget
         }
 
         $exchangeService = app(CurrencyExchangeService::class);
+        $familyAccess = app(FamilyAccessService::class);
         $ratesToUah = $exchangeService->ratesToUah();
+        $scope = in_array($filters['scope'] ?? null, ['all', 'mine', 'family'], true)
+            ? (string) $filters['scope']
+            : 'all';
 
-        $rows = Transaction::query()
+        $rows = $familyAccess
+            ->accessibleTransactionsQuery($userId, $scope)
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->where('transactions.user_id', $userId)
             ->whereIn('transactions.type', ['income', 'expense'])
             ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->when(
                 filled($filters['account_id'] ?? null),
-                fn (Builder $query): Builder => $query->whereHas(
-                    'account',
-                    fn (Builder $accountQuery): Builder => $accountQuery
+                fn (Builder $query): Builder => $query->whereIn(
+                    'transactions.account_id',
+                    $familyAccess->accessibleAccountsQuery($userId, $scope)
                         ->whereKey($filters['account_id'])
-                        ->where('user_id', $userId),
+                        ->select('id'),
                 ),
             )
             ->when(

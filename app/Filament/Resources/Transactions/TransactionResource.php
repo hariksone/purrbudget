@@ -5,10 +5,10 @@ namespace App\Filament\Resources\Transactions;
 use App\Filament\Resources\Transactions\Pages\CreateTransaction;
 use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\Pages\ManageTransactions;
-use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Transactions\TransactionFilterService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
@@ -34,6 +34,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
+use Illuminate\Validation\Rules\In;
 
 class TransactionResource extends Resource
 {
@@ -62,9 +63,14 @@ class TransactionResource extends Resource
                     ->relationship(
                         'account',
                         'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
+                        modifyQueryUsing: fn (Builder $query): Builder => $query->whereIn(
+                            'id',
+                            app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->select('id'),
+                        ),
                     )
-                    ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
+                    ->rule(fn (): In => Rule::in(
+                        app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->pluck('id')->all(),
+                    ))
                     ->searchable()
                     ->preload()
                     ->live()
@@ -75,9 +81,14 @@ class TransactionResource extends Resource
                     ->relationship(
                         'transferDestinationAccount',
                         'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
+                        modifyQueryUsing: fn (Builder $query): Builder => $query->whereIn(
+                            'id',
+                            app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->select('id'),
+                        ),
                     )
-                    ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
+                    ->rule(fn (): In => Rule::in(
+                        app(FamilyAccessService::class)->writableAccountsQuery(auth()->id())->pluck('id')->all(),
+                    ))
                     ->different('account_id')
                     ->searchable()
                     ->preload()
@@ -89,9 +100,25 @@ class TransactionResource extends Resource
                     ->relationship(
                         'category',
                         'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
+                        modifyQueryUsing: fn (Builder $query, ?Transaction $record): Builder => $query->where(function (Builder $catQuery) use ($record): void {
+                            $catQuery->where('user_id', auth()->id());
+
+                            if ($record?->category_id !== null) {
+                                $catQuery->orWhereKey($record->category_id);
+                            }
+                        }),
                     )
-                    ->rule(fn (): Exists => Rule::exists('categories', 'id')->where('user_id', auth()->id()))
+                    ->rule(function (?Transaction $record): Exists {
+                        $rule = Rule::exists('categories', 'id');
+
+                        if ($record === null || (int) $record->user_id === (int) auth()->id()) {
+                            $rule->where('user_id', auth()->id());
+                        } else {
+                            $rule->whereIn('user_id', [auth()->id(), $record->user_id]);
+                        }
+
+                        return $rule;
+                    })
                     ->getOptionLabelFromRecordUsing(fn (Category $record): string => $record->display_name)
                     ->searchable()
                     ->preload(),
@@ -147,6 +174,25 @@ class TransactionResource extends Resource
             ])
             ->searchPlaceholder(__('budget.transactions.search_placeholder'))
             ->filters([
+                SelectFilter::make('scope')
+                    ->label(__('budget.family.scope_label'))
+                    ->options([
+                        'all' => __('budget.family.scopes.all'),
+                        'mine' => __('budget.family.scopes.mine'),
+                        'family' => __('budget.family.scopes.family'),
+                    ])
+                    ->visible(fn (): bool => app(FamilyAccessService::class)->familyIdFor(auth()->id()) !== null)
+                    ->query(function (Builder $query, array $data): Builder {
+                        $scope = $data['value'] ?? null;
+
+                        if (! in_array($scope, ['mine', 'family'], true) || ! auth()->id()) {
+                            return $query;
+                        }
+
+                        return app(TransactionFilterService::class)->apply($query, (int) auth()->id(), [
+                            'scope' => $scope,
+                        ]);
+                    }),
                 SelectFilter::make('type')
                     ->label(__('budget.common.type'))
                     ->options([
@@ -156,8 +202,8 @@ class TransactionResource extends Resource
                     ]),
                 SelectFilter::make('account_id')
                     ->label(__('budget.accounts.single'))
-                    ->options(fn (): array => Account::query()
-                        ->where('user_id', auth()->id())
+                    ->options(fn (): array => app(FamilyAccessService::class)
+                        ->accessibleAccountsQuery(auth()->id())
                         ->orderBy('name')
                         ->pluck('name', 'id')
                         ->all())
@@ -230,11 +276,14 @@ class TransactionResource extends Resource
                 Action::make('edit')
                     ->label(__('budget.common.edit'))
                     ->icon('heroicon-m-pencil-square')
+                    ->visible(fn (Transaction $record): bool => static::canEdit($record))
                     ->url(fn (Transaction $record): string => static::getUrl('edit', ['record' => $record])),
             ])
             ->emptyStateHeading(__('budget.transactions.empty_heading'))
             ->emptyStateDescription(__('budget.transactions.empty_description'))
-            ->recordUrl(fn (Transaction $record): string => static::getUrl('edit', ['record' => $record]))
+            ->recordUrl(fn (Transaction $record): ?string => static::canEdit($record)
+                ? static::getUrl('edit', ['record' => $record])
+                : null)
             ->paginated([15])
             ->asTimeline();
     }
@@ -260,13 +309,17 @@ class TransactionResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        $userId = auth()->id();
+        return app(FamilyAccessService::class)->accessibleTransactionsQuery(auth()->id());
+    }
 
-        return parent::getEloquentQuery()->when(
-            $userId,
-            fn (Builder $query): Builder => $query->where('user_id', $userId),
-            fn (Builder $query): Builder => $query->whereRaw('1 = 0'),
-        );
+    public static function canEdit(Model $record): bool
+    {
+        if (! $record instanceof Transaction) {
+            return parent::canEdit($record);
+        }
+
+        return parent::canEdit($record)
+            && app(FamilyAccessService::class)->canEditTransaction(auth()->id(), $record);
     }
 
     public static function canDelete(Model $record): bool
@@ -275,7 +328,14 @@ class TransactionResource extends Resource
             return parent::canDelete($record);
         }
 
-        return parent::canDelete($record) && ! static::belongsToConnectedMonobankAccount($record);
+        if (! parent::canDelete($record) || static::belongsToConnectedMonobankAccount($record)) {
+            return false;
+        }
+
+        $userId = auth()->id();
+
+        return $userId === null
+            || app(FamilyAccessService::class)->canEditTransaction($userId, $record);
     }
 
     protected static function formatTimelineAmount(Transaction $transaction): string
@@ -320,6 +380,10 @@ class TransactionResource extends Resource
             $parts[] = $transaction->category?->display_name ?? __('budget.categories.without_category');
         }
 
+        if ($transaction->account?->family_id !== null && $transaction->author !== null) {
+            $parts[] = $transaction->author->name;
+        }
+
         if (filled($transaction->note)) {
             $parts[] = $transaction->note;
         }
@@ -354,8 +418,8 @@ class TransactionResource extends Resource
             return false;
         }
 
-        $currencies = Account::query()
-            ->where('user_id', auth()->id())
+        $currencies = app(FamilyAccessService::class)
+            ->accessibleAccountsQuery(auth()->id())
             ->whereIn('id', [(int) $sourceId, (int) $destinationId])
             ->pluck('currency', 'id');
 
@@ -375,8 +439,8 @@ class TransactionResource extends Resource
         $destinationId = (int) $get('transfer_destination_account_id');
         $amount = (float) ($get('amount') ?? 0);
 
-        $currencies = Account::query()
-            ->where('user_id', auth()->id())
+        $currencies = app(FamilyAccessService::class)
+            ->accessibleAccountsQuery(auth()->id())
             ->whereIn('id', [$sourceId, $destinationId])
             ->pluck('currency', 'id');
 

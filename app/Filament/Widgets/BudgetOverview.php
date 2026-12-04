@@ -2,10 +2,9 @@
 
 namespace App\Filament\Widgets;
 
-use App\Models\Account;
-use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Family\FamilyAccessService;
 use App\Support\MoneyFormatter;
 use Carbon\Carbon;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
@@ -25,12 +24,13 @@ class BudgetOverview extends StatsOverviewWidget
         $userId = auth()->id();
         $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
         $accountFilter = $this->filters['account_id'] ?? null;
+        $scope = $this->resolveScope();
 
         $exchangeService = app(CurrencyExchangeService::class);
         $ratesToUah = $exchangeService->ratesToUah();
 
-        $balancesByCurrency = Account::query()
-            ->where('user_id', $userId)
+        $balancesByCurrency = app(FamilyAccessService::class)
+            ->accessibleAccountsQuery($userId, $scope)
             ->when(
                 filled($accountFilter),
                 fn (Builder $query): Builder => $query->whereKey($accountFilter),
@@ -237,17 +237,19 @@ class BudgetOverview extends StatsOverviewWidget
     {
         $userId = auth()->id();
         $filters = $this->filters ?? [];
+        $familyAccess = app(FamilyAccessService::class);
+        $scope = $this->resolveScope();
 
-        return Transaction::query()
-            ->where('transactions.user_id', $userId)
+        return $familyAccess
+            ->accessibleTransactionsQuery($userId, $scope)
             ->whereBetween('transactions.happened_at', [$from, $to])
             ->when(
                 filled($filters['account_id'] ?? null),
-                fn (Builder $query): Builder => $query->whereHas(
-                    'account',
-                    fn (Builder $accountQuery): Builder => $accountQuery
+                fn (Builder $query): Builder => $query->whereIn(
+                    'transactions.account_id',
+                    $familyAccess->accessibleAccountsQuery($userId, $scope)
                         ->whereKey($filters['account_id'])
-                        ->where('user_id', $userId),
+                        ->select('id'),
                 ),
             )
             ->when(
@@ -259,5 +261,12 @@ class BudgetOverview extends StatsOverviewWidget
                         ->where('user_id', $userId),
                 ),
             );
+    }
+
+    private function resolveScope(): string
+    {
+        $scope = $this->filters['scope'] ?? 'all';
+
+        return in_array($scope, ['all', 'mine', 'family'], true) ? $scope : 'all';
     }
 }

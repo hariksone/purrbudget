@@ -2,8 +2,8 @@
 
 namespace App\Filament\Pages;
 
-use App\Models\Account;
 use App\Models\Category;
+use App\Services\Family\FamilyAccessService;
 use BackedEnum;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
@@ -90,14 +90,23 @@ class Dashboard extends Page
         return [
             FilterAction::make()
                 ->schema([
+                    Select::make('scope')
+                        ->label(__('budget.family.scope_label'))
+                        ->options([
+                            'all' => __('budget.family.scopes.all'),
+                            'mine' => __('budget.family.scopes.mine'),
+                            'family' => __('budget.family.scopes.family'),
+                        ])
+                        ->default('all')
+                        ->visible(fn (): bool => app(FamilyAccessService::class)->familyIdFor(auth()->id()) !== null),
                     DatePicker::make('date_from')
                         ->label(__('budget.dashboard.date_from')),
                     DatePicker::make('date_to')
                         ->label(__('budget.dashboard.date_to')),
                     Select::make('account_id')
                         ->label(__('budget.dashboard.account_filter'))
-                        ->options(fn (): array => Account::query()
-                            ->where('user_id', auth()->id())
+                        ->options(fn (): array => app(FamilyAccessService::class)
+                            ->accessibleAccountsQuery(auth()->id())
                             ->orderBy('name')
                             ->pluck('name', 'id')
                             ->all())

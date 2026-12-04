@@ -374,6 +374,14 @@
 
                                     <span class="mur-accounts-widget__badge"> {{ $account->currency }} </span>
 
+                                    @if ($account->family_id !== null)
+                                        <span class="mur-accounts-widget__badge">
+                                            {{ (int) $account->user_id !== (int) auth()->id()
+                                                ? __('budget.family.shared_by', ['owner' => $account->user?->name ?? ''])
+                                                : __('budget.family.shared_badge') }}
+                                        </span>
+                                    @endif
+
                                     @if ($account->is_archived)
                                         <span class="mur-accounts-widget__badge">
                                             {{ __('budget.accounts.archived') }}
@@ -386,17 +394,19 @@
                                         @if ($account->last_synced_at)
                                             <span class="mur-accounts-widget__sync-state">
                                                 <span>{{ __('budget.accounts.last_synced_at', ['time' => $account->last_synced_at->format('d.m.Y H:i')]) }}</span>
-                                                <button
-                                                    type="button"
-                                                    class="mur-accounts-widget__sync-button"
-                                                    aria-label="{{ __('budget.accounts.sync_action') }}"
-                                                    data-tooltip="{{ __('budget.accounts.sync_action') }}"
-                                                    wire:click="syncMonobankAccount({{ $account->getKey() }})"
-                                                    wire:loading.attr="disabled"
-                                                    wire:target="syncMonobankAccount({{ $account->getKey() }})"
-                                                >
-                                                    <x-filament::icon icon="heroicon-m-arrow-path" />
-                                                </button>
+                                                @if ((int) $account->user_id === (int) auth()->id())
+                                                    <button
+                                                        type="button"
+                                                        class="mur-accounts-widget__sync-button"
+                                                        aria-label="{{ __('budget.accounts.sync_action') }}"
+                                                        data-tooltip="{{ __('budget.accounts.sync_action') }}"
+                                                        wire:click="syncMonobankAccount({{ $account->getKey() }})"
+                                                        wire:loading.attr="disabled"
+                                                        wire:target="syncMonobankAccount({{ $account->getKey() }})"
+                                                    >
+                                                        <x-filament::icon icon="heroicon-m-arrow-path" />
+                                                    </button>
+                                                @endif
                                             </span>
                                         @endif
 

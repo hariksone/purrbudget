@@ -4,6 +4,7 @@ namespace App\Services\Exports;
 
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Transactions\TransactionFilterService;
 use Illuminate\Database\Eloquent\Builder;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -12,6 +13,7 @@ class TransactionCsvExportService
 {
     public function __construct(
         private readonly TransactionFilterService $transactionFilterService,
+        private readonly FamilyAccessService $familyAccessService,
     ) {}
 
     /**
@@ -77,14 +79,20 @@ class TransactionCsvExportService
      */
     private function transactionsQuery(User $user, array $filters): Builder
     {
-        $query = Transaction::query()
-            ->whereBelongsTo($user)
+        $scope = in_array($filters['scope'] ?? null, ['all', 'mine', 'family'], true)
+            ? (string) $filters['scope']
+            : 'all';
+
+        $query = $this->familyAccessService
+            ->accessibleTransactionsQuery($user, $scope)
             ->with([
                 'account:id,name,currency',
                 'category:id,name,system_key',
                 'transferDestinationAccount:id,name',
             ])
-            ->orderBy('id');
+            ->orderBy('transactions.id');
+
+        unset($filters['scope']);
 
         return $this->transactionFilterService->apply($query, $user, $filters);
     }

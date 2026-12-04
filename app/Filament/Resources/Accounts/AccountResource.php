@@ -4,6 +4,7 @@ namespace App\Filament\Resources\Accounts;
 
 use App\Filament\Resources\Accounts\Pages\ManageAccounts;
 use App\Models\Account;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Monobank\MonobankSyncService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
@@ -22,6 +23,7 @@ use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Throwable;
 use UnitEnum;
 
@@ -69,6 +71,19 @@ class AccountResource extends Resource
                     ->default(0)
                     ->visible(fn (?Account $record): bool => $record?->sync_source === 'monobank')
                     ->disabled(),
+                Toggle::make('share_with_family')
+                    ->label(__('budget.family.share_with_family'))
+                    ->helperText(__('budget.family.share_account_help'))
+                    ->formatStateUsing(fn (?Account $record): bool => $record?->family_id !== null)
+                    ->visible(function (?Account $record): bool {
+                        $familyId = app(FamilyAccessService::class)->familyIdFor(auth()->id());
+
+                        if ($familyId === null) {
+                            return false;
+                        }
+
+                        return $record === null || (int) $record->user_id === (int) auth()->id();
+                    }),
                 Toggle::make('is_archived')
                     ->label(__('budget.accounts.archived_account')),
             ]);
@@ -77,9 +92,21 @@ class AccountResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with('user'))
             ->columns([
                 TextColumn::make('name')
                     ->label(__('budget.accounts.single'))
+                    ->description(function (Account $record): ?string {
+                        if ($record->family_id === null) {
+                            return null;
+                        }
+
+                        if ((int) $record->user_id !== (int) auth()->id()) {
+                            return __('budget.family.shared_by', ['owner' => $record->user?->name ?? '']);
+                        }
+
+                        return __('budget.family.shared_badge');
+                    })
                     ->searchable()
                     ->sortable(),
                 TextColumn::make('type')
@@ -108,7 +135,8 @@ class AccountResource extends Resource
                     ->label(__('budget.accounts.sync_action'))
                     ->icon('heroicon-o-arrow-path')
                     ->color('warning')
-                    ->visible(fn (Account $record): bool => $record->sync_source === 'monobank')
+                    ->visible(fn (Account $record): bool => $record->sync_source === 'monobank'
+                        && app(FamilyAccessService::class)->canManageAccount(auth()->id(), $record))
                     ->requiresConfirmation()
                     ->modalHeading(__('budget.accounts.sync_modal_heading'))
                     ->modalDescription(__('budget.accounts.sync_modal_description'))
@@ -139,12 +167,19 @@ class AccountResource extends Resource
                         }
                     }),
                 EditAction::make()
+                    ->visible(fn (Account $record): bool => static::canEdit($record))
                     ->mutateDataUsing(function (array $data): array {
                         unset($data['user_id']);
+                        $familyId = app(FamilyAccessService::class)->familyIdFor(auth()->id());
+                        $data['family_id'] = (! empty($data['share_with_family']) && $familyId !== null)
+                            ? $familyId
+                            : null;
+                        unset($data['share_with_family']);
 
                         return $data;
                     }),
-                DeleteAction::make(),
+                DeleteAction::make()
+                    ->visible(fn (Account $record): bool => static::canDelete($record)),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
@@ -182,13 +217,27 @@ class AccountResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        $userId = auth()->id();
+        return app(FamilyAccessService::class)->accessibleAccountsQuery(auth()->id());
+    }
 
-        return parent::getEloquentQuery()->when(
-            $userId,
-            fn (Builder $query): Builder => $query->where('user_id', $userId),
-            fn (Builder $query): Builder => $query->whereRaw('1 = 0'),
-        );
+    public static function canEdit(Model $record): bool
+    {
+        if (! $record instanceof Account) {
+            return parent::canEdit($record);
+        }
+
+        return parent::canEdit($record)
+            && app(FamilyAccessService::class)->canManageAccount(auth()->id(), $record);
+    }
+
+    public static function canDelete(Model $record): bool
+    {
+        if (! $record instanceof Account) {
+            return parent::canDelete($record);
+        }
+
+        return parent::canDelete($record)
+            && app(FamilyAccessService::class)->canManageAccount(auth()->id(), $record);
     }
 
     /**

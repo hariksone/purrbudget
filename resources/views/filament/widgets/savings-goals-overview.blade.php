@@ -161,6 +161,14 @@
                                         <span class="mur-goals-widget__badge">{{ $goal->account->name }}</span>
                                     @endif
 
+                                    @if ($goal->family_id !== null)
+                                        <span class="mur-goals-widget__badge">
+                                            {{ (int) $goal->user_id !== (int) auth()->id()
+                                                ? __('budget.family.shared_by', ['owner' => $goal->user?->name ?? ''])
+                                                : __('budget.family.shared_badge') }}
+                                        </span>
+                                    @endif
+
                                     @if ($goal->target_date)
                                         <span class="mur-goals-widget__badge">
                                             {{ __('budget.savings_goals.target_date_short', ['date' => $goal->target_date->format('d.m.Y')]) }}
@@ -171,7 +179,7 @@
 
                             <div class="mur-goals-widget__percent">
                                 <span>{{ number_format($percentage, 0) }}%</span>
-                                @if ($goal->external_source === 'monobank_jar')
+                                @if ($goal->external_source === 'monobank_jar' && (int) $goal->user_id === (int) auth()->id())
                                     <button
                                         type="button"
                                         class="mur-goals-widget__sync"

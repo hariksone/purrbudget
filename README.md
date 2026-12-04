@@ -21,6 +21,12 @@ PurrBudget is a personal finance and budget tracker built with Laravel and Filam
 - Permanent self-service account deletion that removes all user data atomically
 - Strict per-user data isolation across all resources, widgets, and exports
 
+### Family Shared Access
+- Single family per user with `Owner`, `Editor`, and `Viewer` roles and single-use invite links (`/family/invite/{token}`)
+- Selective **Share with family** toggle on accounts, monthly budgets, and savings goals while private items stay hidden
+- Editors can record and manage transactions on shared accounts (with author attribution in the timeline) and contribute to shared goals, while Monobank tokens stay private to account owners
+- Scope filter (`All accessible` / `Mine only` / `Family only`) across the dashboard, widgets, transactions, and CSV exports
+
 ### Accounts, Categories & Transactions
 - Multi-currency accounts (`UAH`, `USD`, `EUR`, etc.) with automatic balance recalculation, credit limits, and archive support
 - Income, expense, and same-currency or **cross-currency transfers** (separate debit and credited amounts)

@@ -4,14 +4,20 @@ namespace App\Services\Transactions;
 
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Family\FamilyAccessService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 
 class TransactionFilterService
 {
+    public function __construct(
+        private readonly FamilyAccessService $familyAccessService,
+    ) {}
+
     /**
      * @return array{
+     *     scope: string,
      *     search: ?string,
      *     type: ?string,
      *     account_id: ?int,
@@ -24,8 +30,10 @@ class TransactionFilterService
     public function extractFromRequest(Request $request): array
     {
         $type = $request->string('type')->trim()->toString();
+        $scope = $request->string('scope')->trim()->toString();
 
         return [
+            'scope' => in_array($scope, ['all', 'mine', 'family'], true) ? $scope : 'all',
             'search' => $request->filled('search') ? $request->string('search')->trim()->toString() : null,
             'type' => in_array($type, ['expense', 'income', 'transfer'], true) ? $type : null,
             'account_id' => $request->filled('account_id') && is_numeric($request->input('account_id'))
@@ -43,6 +51,7 @@ class TransactionFilterService
     /**
      * @param  Builder<Transaction>  $query
      * @param  array{
+     *     scope?: ?string,
      *     search?: ?string,
      *     type?: ?string,
      *     account_id?: ?int,
@@ -56,6 +65,26 @@ class TransactionFilterService
     public function apply(Builder $query, User|int $user, array $filters): Builder
     {
         $userId = $user instanceof User ? (int) $user->getKey() : $user;
+        $scope = $filters['scope'] ?? null;
+
+        if (in_array($scope, ['mine', 'family'], true)) {
+            $familyId = $this->familyAccessService->familyIdFor($userId);
+
+            if ($scope === 'mine') {
+                $query->where('transactions.user_id', $userId);
+            } elseif ($familyId !== null) {
+                $query->where(function (Builder $familyQuery) use ($familyId): void {
+                    $familyQuery
+                        ->whereHas('account', fn (Builder $accountQuery): Builder => $accountQuery->where('family_id', $familyId))
+                        ->orWhereHas(
+                            'transferDestinationAccount',
+                            fn (Builder $destinationQuery): Builder => $destinationQuery->where('family_id', $familyId),
+                        );
+                });
+            } else {
+                $query->whereRaw('1 = 0');
+            }
+        }
 
         if (filled($filters['search'] ?? null)) {
             $this->applySearch($query, (string) $filters['search']);
@@ -67,22 +96,20 @@ class TransactionFilterService
 
         if (filled($filters['account_id'] ?? null)) {
             $accountId = (int) $filters['account_id'];
+            $accessibleAccountIds = $this->familyAccessService
+                ->accessibleAccountsQuery($userId)
+                ->pluck('id')
+                ->all();
 
-            $query->where(function (Builder $accountFilterQuery) use ($accountId, $userId): void {
-                $accountFilterQuery
-                    ->whereHas(
-                        'account',
-                        fn (Builder $accountQuery): Builder => $accountQuery
-                            ->whereKey($accountId)
-                            ->where('user_id', $userId),
-                    )
-                    ->orWhereHas(
-                        'transferDestinationAccount',
-                        fn (Builder $destinationQuery): Builder => $destinationQuery
-                            ->whereKey($accountId)
-                            ->where('user_id', $userId),
-                    );
-            });
+            if (! in_array($accountId, $accessibleAccountIds, true)) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->where(function (Builder $accountFilterQuery) use ($accountId): void {
+                    $accountFilterQuery
+                        ->where('transactions.account_id', $accountId)
+                        ->orWhere('transactions.transfer_destination_account_id', $accountId);
+                });
+            }
         }
 
         if (filled($filters['category_id'] ?? null)) {

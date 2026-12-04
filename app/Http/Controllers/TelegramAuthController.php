@@ -89,7 +89,7 @@ class TelegramAuthController extends Controller
 
             return response()->json([
                 'status' => 'authenticated',
-                'redirect' => url('/'),
+                'redirect' => (string) $request->session()->pull('url.intended', url('/')),
             ]);
         }
 

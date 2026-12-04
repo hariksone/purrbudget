@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\SavingsGoals\Pages;
 
 use App\Filament\Resources\SavingsGoals\SavingsGoalResource;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Monobank\MonobankSyncService;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
@@ -23,8 +24,16 @@ class ManageSavingsGoals extends ManageRecords
         return [
             CreateAction::make()
                 ->mutateDataUsing(function (array $data): array {
-                    $data['user_id'] = auth()->id();
+                    $userId = auth()->id();
+                    $access = app(FamilyAccessService::class);
+                    $familyId = $access->canEditFamilyResources($userId) ? $access->familyIdFor($userId) : null;
+
+                    $data['user_id'] = $userId;
+                    $data['family_id'] = (! empty($data['share_with_family']) && $familyId !== null)
+                        ? $familyId
+                        : null;
                     $data['current_amount'] ??= 0;
+                    unset($data['share_with_family']);
 
                     return $data;
                 }),

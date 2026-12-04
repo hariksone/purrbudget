@@ -2,10 +2,9 @@
 
 namespace App\Filament\Widgets;
 
-use App\Models\Account;
-use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
+use App\Services\Family\FamilyAccessService;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,8 +30,8 @@ class ExpensesByCategoryChart extends ChartWidget
 
         $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
 
-        $currencies = Account::query()
-            ->where('user_id', $userId)
+        $currencies = app(FamilyAccessService::class)
+            ->accessibleAccountsQuery($userId)
             ->distinct()
             ->orderBy('currency')
             ->pluck('currency')
@@ -65,12 +64,16 @@ class ExpensesByCategoryChart extends ChartWidget
         $targetCurrency = $activeCurrencyFilter === 'BASE' ? $baseCurrency : $activeCurrencyFilter;
 
         $exchangeService = app(CurrencyExchangeService::class);
+        $familyAccess = app(FamilyAccessService::class);
         $ratesToUah = $exchangeService->ratesToUah();
+        $scope = in_array($filters['scope'] ?? null, ['all', 'mine', 'family'], true)
+            ? (string) $filters['scope']
+            : 'all';
 
-        $rows = Transaction::query()
+        $rows = $familyAccess
+            ->accessibleTransactionsQuery($userId, $scope)
             ->leftJoin('categories', 'categories.id', '=', 'transactions.category_id')
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->where('transactions.user_id', $userId)
             ->where('transactions.type', 'expense')
             ->when(
                 filled($filters['date_from'] ?? null),
@@ -87,11 +90,11 @@ class ExpensesByCategoryChart extends ChartWidget
             )
             ->when(
                 filled($filters['account_id'] ?? null),
-                fn (Builder $query): Builder => $query->whereHas(
-                    'account',
-                    fn (Builder $accountQuery): Builder => $accountQuery
+                fn (Builder $query): Builder => $query->whereIn(
+                    'transactions.account_id',
+                    $familyAccess->accessibleAccountsQuery($userId, $scope)
                         ->whereKey($filters['account_id'])
-                        ->where('user_id', $userId),
+                        ->select('id'),
                 ),
             )
             ->when(
@@ -123,7 +126,9 @@ class ExpensesByCategoryChart extends ChartWidget
                 $amount = $converted ?? $amount;
             }
 
-            $key = ($row->category_id ?? 'uncategorized').':'.$row->category_name;
+            $key = filled($row->category_system_key)
+                ? 'system:'.$row->category_system_key
+                : ($row->category_id ?? 'uncategorized').':'.$row->category_name;
 
             if (! isset($aggregated[$key])) {
                 $aggregated[$key] = [

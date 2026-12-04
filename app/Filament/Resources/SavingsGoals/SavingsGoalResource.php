@@ -4,6 +4,7 @@ namespace App\Filament\Resources\SavingsGoals;
 
 use App\Filament\Resources\SavingsGoals\Pages\ManageSavingsGoals;
 use App\Models\SavingsGoal;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Monobank\MonobankSyncService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
@@ -24,6 +25,7 @@ use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Throwable;
@@ -49,9 +51,15 @@ class SavingsGoalResource extends Resource
                     ->relationship(
                         'account',
                         'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
+                        modifyQueryUsing: fn (Builder $query): Builder => $query->whereIn(
+                            'id',
+                            app(FamilyAccessService::class)->accessibleAccountsQuery(auth()->id())->select('id'),
+                        ),
                     )
-                    ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
+                    ->rule(fn (): Exists => Rule::exists('accounts', 'id')->whereIn(
+                        'id',
+                        app(FamilyAccessService::class)->accessibleAccountsQuery(auth()->id())->pluck('id')->all(),
+                    ))
                     ->disabled(fn (?SavingsGoal $record): bool => $record?->external_source === 'monobank_jar')
                     ->searchable()
                     ->preload()
@@ -79,6 +87,19 @@ class SavingsGoalResource extends Resource
                     ->dehydrateStateUsing(fn (?string $state): string => strtoupper(trim((string) $state)) ?: 'UAH'),
                 DatePicker::make('target_date')
                     ->label(__('budget.savings_goals.target_date')),
+                Toggle::make('share_with_family')
+                    ->label(__('budget.family.share_with_family'))
+                    ->helperText(__('budget.family.share_goal_help'))
+                    ->formatStateUsing(fn (?SavingsGoal $record): bool => $record?->family_id !== null)
+                    ->visible(function (?SavingsGoal $record): bool {
+                        $access = app(FamilyAccessService::class);
+
+                        if (! $access->canEditFamilyResources(auth()->id())) {
+                            return false;
+                        }
+
+                        return $record === null || (int) $record->user_id === (int) auth()->id();
+                    }),
                 Toggle::make('is_completed')
                     ->label(__('budget.savings_goals.is_completed'))
                     ->default(false),
@@ -88,14 +109,28 @@ class SavingsGoalResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with('account'))
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['account', 'user']))
             ->defaultSort('is_completed', 'asc')
             ->columns([
                 TextColumn::make('name')
                     ->label(__('budget.common.name'))
-                    ->description(fn (SavingsGoal $record): ?string => $record->external_source === 'monobank_jar'
-                        ? __('budget.savings_goals.monobank_jar_badge')
-                        : $record->account?->name)
+                    ->description(function (SavingsGoal $record): ?string {
+                        $parts = [];
+
+                        if ($record->external_source === 'monobank_jar') {
+                            $parts[] = __('budget.savings_goals.monobank_jar_badge');
+                        } elseif ($record->account) {
+                            $parts[] = $record->account->name;
+                        }
+
+                        if ($record->family_id !== null) {
+                            $parts[] = (int) $record->user_id !== (int) auth()->id()
+                                ? __('budget.family.shared_by', ['owner' => $record->user?->name ?? ''])
+                                : __('budget.family.shared_badge');
+                        }
+
+                        return $parts !== [] ? implode(' · ', $parts) : null;
+                    })
                     ->searchable()
                     ->sortable(),
                 TextColumn::make('progress')
@@ -131,7 +166,9 @@ class SavingsGoalResource extends Resource
                     ->label(__('budget.savings_goals.contribute_action'))
                     ->icon('heroicon-o-plus-circle')
                     ->color('success')
-                    ->visible(fn (SavingsGoal $record): bool => $record->account_id === null && $record->external_source !== 'monobank_jar')
+                    ->visible(fn (SavingsGoal $record): bool => $record->account_id === null
+                        && $record->external_source !== 'monobank_jar'
+                        && static::canEdit($record))
                     ->schema([
                         TextInput::make('amount')
                             ->label(__('budget.common.amount'))
@@ -141,6 +178,10 @@ class SavingsGoalResource extends Resource
                             ->required(),
                     ])
                     ->action(function (SavingsGoal $record, array $data): void {
+                        if (! static::canEdit($record)) {
+                            return;
+                        }
+
                         $newAmount = round((float) $record->current_amount + (float) $data['amount'], 2);
 
                         $record->forceFill([
@@ -161,7 +202,8 @@ class SavingsGoalResource extends Resource
                     ->label(__('budget.savings_goals.sync_jar_action'))
                     ->icon('heroicon-o-arrow-path')
                     ->color('warning')
-                    ->visible(fn (SavingsGoal $record): bool => $record->external_source === 'monobank_jar')
+                    ->visible(fn (SavingsGoal $record): bool => $record->external_source === 'monobank_jar'
+                        && (int) $record->user_id === (int) auth()->id())
                     ->action(function (SavingsGoal $record, MonobankSyncService $monobankSyncService): void {
                         try {
                             $synced = $monobankSyncService->syncJar($record);
@@ -185,12 +227,23 @@ class SavingsGoalResource extends Resource
                         }
                     }),
                 EditAction::make()
-                    ->mutateDataUsing(function (array $data): array {
+                    ->visible(fn (SavingsGoal $record): bool => static::canEdit($record))
+                    ->mutateDataUsing(function (array $data, SavingsGoal $record): array {
                         unset($data['user_id']);
+
+                        if ((int) $record->user_id === (int) auth()->id() && array_key_exists('share_with_family', $data)) {
+                            $familyId = app(FamilyAccessService::class)->familyIdFor(auth()->id());
+                            $data['family_id'] = (! empty($data['share_with_family']) && $familyId !== null)
+                                ? $familyId
+                                : null;
+                        }
+
+                        unset($data['share_with_family']);
 
                         return $data;
                     }),
-                DeleteAction::make(),
+                DeleteAction::make()
+                    ->visible(fn (SavingsGoal $record): bool => static::canDelete($record)),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
@@ -228,12 +281,26 @@ class SavingsGoalResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        $userId = auth()->id();
+        return app(FamilyAccessService::class)->accessibleSavingsGoalsQuery(auth()->id());
+    }
 
-        return parent::getEloquentQuery()->when(
-            $userId,
-            fn (Builder $query): Builder => $query->where('user_id', $userId),
-            fn (Builder $query): Builder => $query->whereRaw('1 = 0'),
-        );
+    public static function canEdit(Model $record): bool
+    {
+        if (! $record instanceof SavingsGoal) {
+            return parent::canEdit($record);
+        }
+
+        return parent::canEdit($record)
+            && app(FamilyAccessService::class)->canEditSavingsGoal(auth()->id(), $record);
+    }
+
+    public static function canDelete(Model $record): bool
+    {
+        if (! $record instanceof SavingsGoal) {
+            return parent::canDelete($record);
+        }
+
+        return parent::canDelete($record)
+            && app(FamilyAccessService::class)->canEditSavingsGoal(auth()->id(), $record);
     }
 }

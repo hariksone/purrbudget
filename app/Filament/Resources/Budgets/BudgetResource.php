@@ -5,6 +5,7 @@ namespace App\Filament\Resources\Budgets;
 use App\Filament\Resources\Budgets\Pages\ManageBudgets;
 use App\Models\Budget;
 use App\Models\Category;
+use App\Services\Family\FamilyAccessService;
 use App\Support\MoneyFormatter;
 use BackedEnum;
 use Filament\Actions\BulkActionGroup;
@@ -21,6 +22,7 @@ use Filament\Tables\Columns\IconColumn;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Rules\Unique;
@@ -41,19 +43,34 @@ class BudgetResource extends Resource
                     ->relationship(
                         'category',
                         'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query
-                            ->where('user_id', auth()->id())
-                            ->where('type', 'expense'),
+                        modifyQueryUsing: fn (Builder $query, ?Budget $record): Builder => $query
+                            ->where('type', 'expense')
+                            ->where(function (Builder $catQuery) use ($record): void {
+                                $catQuery->where('user_id', auth()->id());
+
+                                if ($record?->category_id !== null) {
+                                    $catQuery->orWhereKey($record->category_id);
+                                }
+                            }),
                     )
-                    ->rule(fn (): Exists => Rule::exists('categories', 'id')
-                        ->where('user_id', auth()->id())
-                        ->where('type', 'expense'))
+                    ->rule(function (?Budget $record): Exists {
+                        $rule = Rule::exists('categories', 'id')->where('type', 'expense');
+
+                        if ($record === null || (int) $record->user_id === (int) auth()->id()) {
+                            $rule->where('user_id', auth()->id());
+                        } else {
+                            $rule->whereIn('user_id', [auth()->id(), $record->user_id]);
+                        }
+
+                        return $rule;
+                    })
                     ->rule(function (Get $get, ?Budget $record): Unique {
+                        $ownerId = $record?->user_id ?? auth()->id();
                         $currency = strtoupper(trim((string) $get('currency'))) ?: 'UAH';
                         $month = filled($get('month')) ? trim((string) $get('month')) : null;
 
                         $rule = Rule::unique('budgets', 'category_id')
-                            ->where('user_id', auth()->id())
+                            ->where('user_id', $ownerId)
                             ->where('currency', $currency);
 
                         if ($month !== null) {
@@ -91,6 +108,19 @@ class BudgetResource extends Resource
                     ->helperText(__('budget.budgets.month_help'))
                     ->regex('/^\d{4}-(0[1-9]|1[0-2])$/')
                     ->dehydrateStateUsing(fn (?string $state): ?string => filled($state) ? trim((string) $state) : null),
+                Toggle::make('share_with_family')
+                    ->label(__('budget.family.share_with_family'))
+                    ->helperText(__('budget.family.share_budget_help'))
+                    ->formatStateUsing(fn (?Budget $record): bool => $record?->family_id !== null)
+                    ->visible(function (?Budget $record): bool {
+                        $access = app(FamilyAccessService::class);
+
+                        if (! $access->canEditFamilyResources(auth()->id())) {
+                            return false;
+                        }
+
+                        return $record === null || (int) $record->user_id === (int) auth()->id();
+                    }),
                 Toggle::make('is_active')
                     ->label(__('budget.budgets.is_active'))
                     ->default(true),
@@ -100,12 +130,23 @@ class BudgetResource extends Resource
     public static function table(Table $table): Table
     {
         return $table
-            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with('category'))
+            ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['category', 'user']))
             ->defaultSort('id', 'desc')
             ->columns([
                 TextColumn::make('category.name')
                     ->label(__('budget.categories.single'))
                     ->state(fn (Budget $record): ?string => $record->category?->display_name)
+                    ->description(function (Budget $record): ?string {
+                        if ($record->family_id === null) {
+                            return null;
+                        }
+
+                        if ((int) $record->user_id !== (int) auth()->id()) {
+                            return __('budget.family.shared_by', ['owner' => $record->user?->name ?? '']);
+                        }
+
+                        return __('budget.family.shared_badge');
+                    })
                     ->searchable()
                     ->sortable(),
                 TextColumn::make('amount')
@@ -124,12 +165,23 @@ class BudgetResource extends Resource
             ])
             ->recordActions([
                 EditAction::make()
-                    ->mutateDataUsing(function (array $data): array {
+                    ->visible(fn (Budget $record): bool => static::canEdit($record))
+                    ->mutateDataUsing(function (array $data, Budget $record): array {
                         unset($data['user_id']);
+
+                        if ((int) $record->user_id === (int) auth()->id() && array_key_exists('share_with_family', $data)) {
+                            $familyId = app(FamilyAccessService::class)->familyIdFor(auth()->id());
+                            $data['family_id'] = (! empty($data['share_with_family']) && $familyId !== null)
+                                ? $familyId
+                                : null;
+                        }
+
+                        unset($data['share_with_family']);
 
                         return $data;
                     }),
-                DeleteAction::make(),
+                DeleteAction::make()
+                    ->visible(fn (Budget $record): bool => static::canDelete($record)),
             ])
             ->toolbarActions([
                 BulkActionGroup::make([
@@ -167,12 +219,26 @@ class BudgetResource extends Resource
 
     public static function getEloquentQuery(): Builder
     {
-        $userId = auth()->id();
+        return app(FamilyAccessService::class)->accessibleBudgetsQuery(auth()->id());
+    }
 
-        return parent::getEloquentQuery()->when(
-            $userId,
-            fn (Builder $query): Builder => $query->where('user_id', $userId),
-            fn (Builder $query): Builder => $query->whereRaw('1 = 0'),
-        );
+    public static function canEdit(Model $record): bool
+    {
+        if (! $record instanceof Budget) {
+            return parent::canEdit($record);
+        }
+
+        return parent::canEdit($record)
+            && app(FamilyAccessService::class)->canEditBudget(auth()->id(), $record);
+    }
+
+    public static function canDelete(Model $record): bool
+    {
+        if (! $record instanceof Budget) {
+            return parent::canDelete($record);
+        }
+
+        return parent::canDelete($record)
+            && app(FamilyAccessService::class)->canEditBudget(auth()->id(), $record);
     }
 }

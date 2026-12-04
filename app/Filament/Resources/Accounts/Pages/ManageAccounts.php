@@ -3,6 +3,7 @@
 namespace App\Filament\Resources\Accounts\Pages;
 
 use App\Filament\Resources\Accounts\AccountResource;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Monobank\MonobankSyncService;
 use Filament\Actions\Action;
 use Filament\Actions\CreateAction;
@@ -24,7 +25,14 @@ class ManageAccounts extends ManageRecords
         return [
             CreateAction::make()
                 ->mutateDataUsing(function (array $data): array {
-                    $data['user_id'] = auth()->id();
+                    $userId = auth()->id();
+                    $familyId = app(FamilyAccessService::class)->familyIdFor($userId);
+
+                    $data['user_id'] = $userId;
+                    $data['family_id'] = (! empty($data['share_with_family']) && $familyId !== null)
+                        ? $familyId
+                        : null;
+                    unset($data['share_with_family']);
 
                     return $data;
                 }),

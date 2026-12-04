@@ -6,6 +6,9 @@ use App\Models\Account;
 use App\Models\Budget;
 use App\Models\Category;
 use App\Models\CategoryRule;
+use App\Models\Family;
+use App\Models\FamilyInvitation;
+use App\Models\FamilyMember;
 use App\Models\RecurringTransaction;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
@@ -24,6 +27,21 @@ class DeleteUserAccountService
             $user->forceFill([
                 'telegram_default_account_id' => null,
             ])->saveQuietly();
+
+            $ownedFamilyIds = Family::query()->where('owner_id', $userId)->pluck('id');
+
+            if ($ownedFamilyIds->isNotEmpty()) {
+                Account::query()->whereIn('family_id', $ownedFamilyIds)->update(['family_id' => null]);
+                Budget::query()->whereIn('family_id', $ownedFamilyIds)->update(['family_id' => null]);
+                SavingsGoal::query()->whereIn('family_id', $ownedFamilyIds)->update(['family_id' => null]);
+                FamilyInvitation::query()->whereIn('family_id', $ownedFamilyIds)->delete();
+                FamilyMember::query()->whereIn('family_id', $ownedFamilyIds)->delete();
+                Family::query()->whereIn('id', $ownedFamilyIds)->delete();
+            }
+
+            FamilyInvitation::query()->where('invited_by', $userId)->delete();
+            FamilyInvitation::query()->where('accepted_by', $userId)->update(['accepted_by' => null]);
+            FamilyMember::query()->where('user_id', $userId)->delete();
 
             Transaction::query()->where('user_id', $userId)->delete();
             RecurringTransaction::query()->where('user_id', $userId)->delete();

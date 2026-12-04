@@ -45,6 +45,7 @@ class ManageTransactions extends ManageRecords
         $filters = is_array($this->tableFilters) ? $this->tableFilters : [];
 
         return array_filter([
+            'scope' => $filters['scope']['value'] ?? null,
             'search' => filled($this->tableSearch) ? trim((string) $this->tableSearch) : null,
             'type' => $filters['type']['value'] ?? null,
             'account_id' => $filters['account_id']['value'] ?? null,
