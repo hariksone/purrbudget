@@ -1,6 +1,9 @@
 <?php
 
+use App\Filament\Resources\Accounts\Pages\ManageAccounts;
 use App\Filament\Resources\Categories\CategoryResource;
+use App\Filament\Resources\Categories\Pages\ManageCategories;
+use App\Filament\Resources\Transactions\Pages\CreateTransaction;
 use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\TransactionResource;
 use App\Models\Account;
@@ -8,6 +11,7 @@ use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
@@ -265,4 +269,128 @@ test('account balances are recalculated after transaction changes for the same u
 
     expect((float) $sourceAccount->fresh()->balance)->toBe(1025.0)
         ->and((float) $destinationAccount->fresh()->balance)->toBe(225.0);
+});
+
+test('create transaction page defaults to expense title and enforces transfer and ownership validation', function () {
+    $user = User::factory()->create();
+    $otherUser = User::factory()->create();
+
+    $ownAccount = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Own EUR',
+        'currency' => 'EUR',
+    ]);
+    $secondOwnAccount = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Second EUR',
+        'currency' => 'EUR',
+    ]);
+    $foreignAccount = Account::factory()->create([
+        'user_id' => $otherUser->id,
+        'name' => 'Foreign Account',
+    ]);
+    $foreignCategory = Category::factory()->create([
+        'user_id' => $otherUser->id,
+        'name' => 'Foreign Category',
+    ]);
+
+    $this->actingAs($user)
+        ->get('/transactions/create')
+        ->assertSuccessful()
+        ->assertSee(__('budget.transactions.add_expense'));
+
+    Livewire::test(CreateTransaction::class)
+        ->fillForm([
+            'type' => 'transfer',
+            'account_id' => $ownAccount->id,
+            'transfer_destination_account_id' => null,
+            'amount' => 50,
+            'happened_at' => now()->toDateTimeString(),
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['transfer_destination_account_id' => 'required']);
+
+    Livewire::test(CreateTransaction::class)
+        ->fillForm([
+            'type' => 'transfer',
+            'account_id' => $ownAccount->id,
+            'transfer_destination_account_id' => $ownAccount->id,
+            'amount' => 50,
+            'happened_at' => now()->toDateTimeString(),
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['transfer_destination_account_id' => 'different']);
+
+    Livewire::test(CreateTransaction::class)
+        ->fillForm([
+            'type' => 'expense',
+            'account_id' => $foreignAccount->id,
+            'category_id' => $foreignCategory->id,
+            'amount' => 50,
+            'happened_at' => now()->toDateTimeString(),
+        ])
+        ->call('create')
+        ->assertHasFormErrors(['account_id', 'category_id']);
+
+    Livewire::test(CreateTransaction::class)
+        ->fillForm([
+            'type' => 'transfer',
+            'account_id' => $ownAccount->id,
+            'transfer_destination_account_id' => $secondOwnAccount->id,
+            'amount' => 75.5,
+            'happened_at' => now()->toDateTimeString(),
+            'note' => 'Own transfer',
+        ])
+        ->call('create')
+        ->assertHasNoFormErrors();
+
+    $created = Transaction::query()->where('note', 'Own transfer')->firstOrFail();
+
+    expect($created->user_id)->toBe($user->id)
+        ->and($created->created_by)->toBe($user->id)
+        ->and($created->transfer_destination_account_id)->toBe($secondOwnAccount->id);
+
+    $this->actingAs($user)
+        ->get('/transactions')
+        ->assertSuccessful()
+        ->assertSee('75.50 EUR');
+});
+
+test('creating accounts and categories assigns authenticated user ownership server-side', function () {
+    $user = User::factory()->create();
+
+    $this->actingAs($user);
+
+    Livewire::test(ManageAccounts::class)
+        ->callAction('create', [
+            'name' => 'Euro Savings',
+            'type' => 'savings',
+            'currency' => 'eur',
+            'opening_balance' => 300,
+            'is_archived' => false,
+        ])
+        ->assertHasNoActionErrors();
+
+    $account = Account::query()->where('name', 'Euro Savings')->firstOrFail();
+
+    expect($account->user_id)->toBe($user->id)
+        ->and($account->currency)->toBe('EUR');
+
+    $this->actingAs($user)
+        ->get('/accounts')
+        ->assertSuccessful()
+        ->assertSee('300.00 EUR');
+
+    Livewire::test(ManageCategories::class)
+        ->callAction('create', [
+            'name' => 'Custom Books',
+            'type' => 'expense',
+            'color' => '#123456',
+            'icon' => 'heroicon-o-book-open',
+        ])
+        ->assertHasNoActionErrors();
+
+    $category = Category::query()->where('name', 'Custom Books')->firstOrFail();
+
+    expect($category->user_id)->toBe($user->id);
 });

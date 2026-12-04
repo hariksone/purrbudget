@@ -33,6 +33,13 @@ class EditTransaction extends EditRecord
         }
 
         if (! TransactionResource::hasLockedMonobankFields($record, 'edit')) {
+            $data['user_id'] = $record->user_id;
+            $data['created_by'] = $record->created_by;
+
+            if (($data['type'] ?? $record->type) !== 'transfer') {
+                $data['transfer_destination_account_id'] = null;
+            }
+
             return $data;
         }
 

@@ -225,3 +225,72 @@ test('system category display name is translated by locale', function () {
     app()->setLocale('uk');
     expect($category->display_name)->toBe('Зарплата');
 });
+
+test('repeated monobank sync preserves user edited category note and account name', function () {
+    Http::fake([
+        'https://api.monobank.ua/personal/client-info' => Http::response([
+            'name' => 'Іван',
+            'accounts' => [
+                [
+                    'id' => 'mono-preserve-1',
+                    'sendId' => 'send-preserve-1',
+                    'balance' => 250000,
+                    'creditLimit' => 0,
+                    'type' => 'black',
+                    'currencyCode' => 980,
+                    'cashbackType' => 'UAH',
+                    'maskedPan' => ['537541******9999'],
+                    'iban' => 'UA999',
+                ],
+            ],
+        ]),
+        'https://api.monobank.ua/personal/statement/mono-preserve-1/*' => Http::response([
+            [
+                'id' => 'st-preserve-1',
+                'time' => 1_700_000_000,
+                'amount' => -50000,
+                'mcc' => 5411,
+                'description' => 'Супермаркет',
+            ],
+        ]),
+    ]);
+
+    $user = User::factory()->create();
+    $customCategory = Category::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Особиста категорія',
+        'type' => 'expense',
+    ]);
+
+    $account = Account::query()->create([
+        'user_id' => $user->id,
+        'name' => 'Моя чорна картка',
+        'type' => 'card',
+        'currency' => 'UAH',
+        'opening_balance' => 0,
+        'balance' => 0,
+        'sync_source' => 'monobank',
+        'external_account_id' => 'mono-preserve-1',
+        'sync_token' => 'preserve-token',
+    ]);
+
+    $syncService = app(MonobankSyncService::class);
+    $syncService->syncAccount($account, now()->subDays(5), $user->id);
+
+    $transaction = $account->transactions()->where('external_id', 'st-preserve-1')->firstOrFail();
+    $transaction->update([
+        'category_id' => $customCategory->id,
+        'note' => 'Купив продукти на тиждень',
+    ]);
+
+    $syncService->syncAccount($account->fresh(), now()->subDays(5), $user->id);
+
+    $transaction->refresh();
+    $account->refresh();
+
+    expect($account->name)->toBe('Моя чорна картка')
+        ->and((float) $account->balance)->toBe(2500.0)
+        ->and($transaction->category_id)->toBe($customCategory->id)
+        ->and($transaction->note)->toBe('Купив продукти на тиждень')
+        ->and($account->toArray())->not->toHaveKey('sync_token');
+});

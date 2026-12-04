@@ -6,7 +6,7 @@ use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
-use App\Services\Categories\SpaceCategoryService;
+use App\Services\Categories\UserCategoryService;
 use Illuminate\Database\Console\Seeds\WithoutModelEvents;
 use Illuminate\Database\Seeder;
 
@@ -22,7 +22,7 @@ class DatabaseSeeder extends Seeder
             'password' => 'password',
         ]);
 
-        app(SpaceCategoryService::class)->ensureDefaultCategories($user);
+        app(UserCategoryService::class)->ensureDefaultCategories($user);
 
         $cashAccount = Account::query()->create([
             'user_id' => $user->id,

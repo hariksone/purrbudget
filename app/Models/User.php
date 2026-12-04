@@ -2,7 +2,7 @@
 
 namespace App\Models;
 
-use App\Services\Categories\SpaceCategoryService;
+use App\Services\Categories\UserCategoryService;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
@@ -25,7 +25,7 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
     protected static function booted(): void
     {
         static::created(function (User $user): void {
-            app(SpaceCategoryService::class)->ensureDefaultCategories($user);
+            app(UserCategoryService::class)->ensureDefaultCategories($user);
         });
     }
 

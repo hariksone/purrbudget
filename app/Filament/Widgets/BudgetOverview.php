@@ -4,6 +4,7 @@ namespace App\Filament\Widgets;
 
 use App\Models\Account;
 use App\Models\Transaction;
+use App\Support\MoneyFormatter;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Filament\Widgets\StatsOverviewWidget;
 use Filament\Widgets\StatsOverviewWidget\Stat;
@@ -18,39 +19,56 @@ class BudgetOverview extends StatsOverviewWidget
     protected function getStats(): array
     {
         $userId = auth()->id();
-        $transactions = $this->getFilteredTransactionsQuery();
+        $accountFilter = $this->filters['account_id'] ?? null;
 
-        $currentBalance = Account::query()
+        $balancesByCurrency = Account::query()
             ->where('user_id', $userId)
             ->when(
-                filled($this->filters['account_id'] ?? null),
-                fn (Builder $query): Builder => $query->whereKey($this->filters['account_id']),
+                filled($accountFilter),
+                fn (Builder $query): Builder => $query->whereKey($accountFilter),
             )
-            ->sum('balance');
+            ->selectRaw('currency, SUM(balance) as total_balance')
+            ->groupBy('currency')
+            ->pluck('total_balance', 'currency')
+            ->all();
 
-        $income = (clone $transactions)
-            ->where('type', 'income')
-            ->sum('amount');
+        $fallbackCurrency = count($balancesByCurrency) === 1
+            ? (string) array_key_first($balancesByCurrency)
+            : 'UAH';
 
-        $expenses = (clone $transactions)
-            ->where('type', 'expense')
-            ->sum('amount');
+        $transactions = $this->getFilteredTransactionsQuery();
+
+        $incomeByCurrency = (clone $transactions)
+            ->where('transactions.type', 'income')
+            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
+            ->groupBy('accounts.currency')
+            ->pluck('total_amount', 'currency')
+            ->all();
+
+        $expensesByCurrency = (clone $transactions)
+            ->where('transactions.type', 'expense')
+            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
+            ->groupBy('accounts.currency')
+            ->pluck('total_amount', 'currency')
+            ->all();
+
+        $currentBalance = MoneyFormatter::formatCurrencyTotals($balancesByCurrency, $fallbackCurrency);
+        $income = MoneyFormatter::formatCurrencyTotals($incomeByCurrency, $fallbackCurrency);
+        $expenses = MoneyFormatter::formatCurrencyTotals($expensesByCurrency, $fallbackCurrency);
 
         return [
-            Stat::make(__('budget.dashboard.current_balance'), $this->formatMoney($currentBalance))
+            Stat::make(__('budget.dashboard.current_balance'), $currentBalance['primary'])
+                ->description($currentBalance['secondary'])
                 ->color('warning'),
-            Stat::make(__('budget.dashboard.month_income'), $this->formatMoney($income))
+            Stat::make(__('budget.dashboard.month_income'), $income['primary'])
+                ->description($income['secondary'])
                 ->color('success'),
-            Stat::make(__('budget.dashboard.month_expenses'), $this->formatMoney($expenses))
+            Stat::make(__('budget.dashboard.month_expenses'), $expenses['primary'])
+                ->description($expenses['secondary'])
                 ->color('danger'),
         ];
-    }
-
-    private function formatMoney(float|int|string $amount): string
-    {
-        return __('budget.common.money', [
-            'amount' => number_format((float) $amount, 2, '.', ' '),
-        ]);
     }
 
     private function getFilteredTransactionsQuery(): Builder
@@ -59,15 +77,15 @@ class BudgetOverview extends StatsOverviewWidget
         $filters = $this->filters ?? [];
 
         return Transaction::query()
-            ->where('user_id', $userId)
+            ->where('transactions.user_id', $userId)
             ->when(
                 filled($filters['date_from'] ?? null),
-                fn (Builder $query): Builder => $query->whereDate('happened_at', '>=', $filters['date_from']),
-                fn (Builder $query): Builder => $query->where('happened_at', '>=', now()->startOfMonth()),
+                fn (Builder $query): Builder => $query->whereDate('transactions.happened_at', '>=', $filters['date_from']),
+                fn (Builder $query): Builder => $query->where('transactions.happened_at', '>=', now()->startOfMonth()),
             )
             ->when(
                 filled($filters['date_to'] ?? null),
-                fn (Builder $query): Builder => $query->whereDate('happened_at', '<=', $filters['date_to']),
+                fn (Builder $query): Builder => $query->whereDate('transactions.happened_at', '<=', $filters['date_to']),
             )
             ->when(
                 filled($filters['account_id'] ?? null),

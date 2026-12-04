@@ -7,6 +7,7 @@ use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\Pages\ManageTransactions;
 use App\Models\Category;
 use App\Models\Transaction;
+use App\Support\MoneyFormatter;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Forms\Components\DateTimePicker;
@@ -24,6 +25,8 @@ use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Exists;
 
 class TransactionResource extends Resource
 {
@@ -40,11 +43,11 @@ class TransactionResource extends Resource
     {
         return $schema
             ->components([
-                Hidden::make('user_id')
-                    ->default(fn (): ?int => auth()->id())
-                    ->required(),
                 Hidden::make('type')
-                    ->default(fn (): string => request()->string('type')->toString() ?: 'expense')
+                    ->default(fn (): string => in_array(request()->string('type')->toString(), ['expense', 'income', 'transfer'], true)
+                        ? request()->string('type')->toString()
+                        : 'expense')
+                    ->in(['expense', 'income', 'transfer'])
                     ->required(),
                 Select::make('account_id')
                     ->label(__('budget.accounts.single'))
@@ -54,6 +57,7 @@ class TransactionResource extends Resource
                         'name',
                         modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
                     )
+                    ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
                     ->searchable()
                     ->preload()
                     ->required(),
@@ -65,8 +69,11 @@ class TransactionResource extends Resource
                         'name',
                         modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
                     )
+                    ->rule(fn (): Exists => Rule::exists('accounts', 'id')->where('user_id', auth()->id()))
+                    ->different('account_id')
                     ->searchable()
                     ->preload()
+                    ->required(fn (Get $get): bool => $get('type') === 'transfer')
                     ->hidden(fn (Get $get): bool => $get('type') !== 'transfer'),
                 Select::make('category_id')
                     ->label(__('budget.categories.single'))
@@ -75,6 +82,7 @@ class TransactionResource extends Resource
                         'name',
                         modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
                     )
+                    ->rule(fn (): Exists => Rule::exists('categories', 'id')->where('user_id', auth()->id()))
                     ->getOptionLabelFromRecordUsing(fn (Category $record): string => $record->display_name)
                     ->searchable()
                     ->preload(),
@@ -82,6 +90,8 @@ class TransactionResource extends Resource
                     ->label(__('budget.common.amount'))
                     ->disabled(fn (?Transaction $record, string $operation): bool => static::hasLockedMonobankFields($record, $operation))
                     ->numeric()
+                    ->minValue(0.01)
+                    ->rule('gt:0')
                     ->required(),
                 DateTimePicker::make('happened_at')
                     ->label(__('budget.common.date'))
@@ -92,8 +102,6 @@ class TransactionResource extends Resource
                     ->label(__('budget.common.note'))
                     ->rows(3)
                     ->columnSpanFull(),
-                Hidden::make('created_by')
-                    ->default(fn (): ?int => auth()->id()),
             ]);
     }
 
@@ -174,9 +182,7 @@ class TransactionResource extends Resource
 
     protected static function formatTimelineAmount(Transaction $transaction): string
     {
-        $amount = __('budget.common.money', [
-            'amount' => number_format((float) $transaction->amount, 2, '.', ' '),
-        ]);
+        $amount = MoneyFormatter::format($transaction->amount, $transaction->account?->currency);
 
         return match ($transaction->type) {
             'income' => '+'.$amount,

@@ -11,7 +11,7 @@ class ExpensesByCategoryChart extends ChartWidget
 {
     use InteractsWithPageFilters;
 
-    protected static ?int $sort = 3;
+    protected static ?int $sort = 4;
 
     protected ?string $maxHeight = '320px';
 

@@ -4,7 +4,7 @@ namespace App\Services\Monobank;
 
 use App\Models\Account;
 use App\Models\Transaction;
-use App\Services\Categories\SpaceCategoryService;
+use App\Services\Categories\UserCategoryService;
 use Carbon\Carbon;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
@@ -16,7 +16,7 @@ class MonobankSyncService
 {
     public function __construct(
         private readonly MonobankClient $monobankClient,
-        private readonly SpaceCategoryService $spaceCategoryService,
+        private readonly UserCategoryService $userCategoryService,
     ) {}
 
     /**
@@ -41,7 +41,7 @@ class MonobankSyncService
             throw new RuntimeException('User is required for Monobank import.');
         }
 
-        $this->spaceCategoryService->ensureDefaultCategories($userId);
+        $this->userCategoryService->ensureDefaultCategories($userId);
 
         $clientInfo = $this->monobankClient->clientInfo($token);
         $monobankAccount = collect($clientInfo['accounts'] ?? [])->firstWhere('id', $monobankAccountId);
@@ -50,24 +50,28 @@ class MonobankSyncService
             throw new RuntimeException('Selected Monobank account was not found.');
         }
 
-        $account = Account::query()->updateOrCreate(
-            [
-                'user_id' => $userId,
-                'sync_source' => 'monobank',
-                'external_account_id' => $monobankAccount['id'],
-            ],
-            [
-                'user_id' => $userId,
-                'name' => $this->formatMonobankAccountName($monobankAccount),
-                'type' => 'card',
-                'currency' => $this->mapCurrencyCodeToIso((int) ($monobankAccount['currencyCode'] ?? 980)),
-                'opening_balance' => 0,
-                'balance' => $this->resolveEffectiveBalance($monobankAccount),
-                'credit_limit' => $this->resolveCreditLimit($monobankAccount),
-                'sync_token' => $token,
-                'sync_meta' => $this->extractSyncMeta($monobankAccount),
-            ],
-        );
+        $account = Account::query()->firstOrNew([
+            'user_id' => $userId,
+            'sync_source' => 'monobank',
+            'external_account_id' => $monobankAccount['id'],
+        ]);
+
+        if (! $account->exists || blank($account->name)) {
+            $account->name = $this->formatMonobankAccountName($monobankAccount);
+        }
+
+        if (! $account->exists || blank($account->type)) {
+            $account->type = 'card';
+        }
+
+        $account->forceFill([
+            'currency' => $this->mapCurrencyCodeToIso((int) ($monobankAccount['currencyCode'] ?? 980)),
+            'opening_balance' => 0,
+            'balance' => $this->resolveEffectiveBalance($monobankAccount),
+            'credit_limit' => $this->resolveCreditLimit($monobankAccount),
+            'sync_token' => $token,
+            'sync_meta' => $this->extractSyncMeta($monobankAccount),
+        ])->save();
 
         $importedCount = $this->syncAccount($account, null, $userId, $monobankAccount);
 
@@ -108,43 +112,72 @@ class MonobankSyncService
                 now()->timestamp,
             );
 
+            $categoriesByKey = $this->userCategoryService->systemCategoriesByKey($userId);
+
+            $validStatements = collect($statements)
+                ->filter(fn (mixed $item): bool => is_array($item) && isset($item['id'], $item['time'], $item['amount']))
+                ->values();
+
+            $statementIds = $validStatements
+                ->map(fn (array $item): string => (string) $item['id'])
+                ->unique()
+                ->values()
+                ->all();
+
+            $existingTransactions = $statementIds === []
+                ? collect()
+                : Transaction::query()
+                    ->where('user_id', $userId)
+                    ->where('external_source', 'monobank')
+                    ->whereIn('external_id', $statementIds)
+                    ->get()
+                    ->keyBy('external_id');
+
             $importedCount = 0;
 
-            foreach ($statements as $statementItem) {
-                if (! isset($statementItem['id'], $statementItem['time'], $statementItem['amount'])) {
+            foreach ($validStatements as $statementItem) {
+                $externalId = (string) $statementItem['id'];
+                $existingTransaction = $existingTransactions->get($externalId);
+
+                $bankAttributes = [
+                    'account_id' => $account->getKey(),
+                    'type' => ((int) $statementItem['amount']) >= 0 ? 'income' : 'expense',
+                    'amount' => abs(((int) $statementItem['amount']) / 100),
+                    'happened_at' => Carbon::createFromTimestamp((int) $statementItem['time']),
+                    'external_payload' => $statementItem,
+                ];
+
+                if ($existingTransaction instanceof Transaction) {
+                    if ($existingTransaction->category_id === null) {
+                        $category = $this->userCategoryService->matchMonobankCategory($userId, $statementItem, $categoriesByKey);
+                        $bankAttributes['category_id'] = $category?->getKey();
+                    }
+
+                    $existingTransaction->fill($bankAttributes)->save();
+
                     continue;
                 }
 
-                $category = $this->spaceCategoryService->matchMonobankCategory($userId, $statementItem);
+                $category = $this->userCategoryService->matchMonobankCategory($userId, $statementItem, $categoriesByKey);
 
-                $transaction = Transaction::query()->updateOrCreate(
-                    [
-                        'user_id' => $userId,
-                        'external_source' => 'monobank',
-                        'external_id' => $statementItem['id'],
-                    ],
-                    [
-                        'user_id' => $userId,
-                        'account_id' => $account->getKey(),
-                        'category_id' => $category?->getKey(),
-                        'created_by' => $userId,
-                        'type' => ((int) $statementItem['amount']) >= 0 ? 'income' : 'expense',
-                        'amount' => abs(((int) $statementItem['amount']) / 100),
-                        'note' => trim(
-                            implode(' | ', array_filter([
-                                $statementItem['description'] ?? null,
-                                $statementItem['comment'] ?? null,
-                                $statementItem['counterName'] ?? null,
-                            ])),
-                        ),
-                        'happened_at' => Carbon::createFromTimestamp((int) $statementItem['time']),
-                        'external_payload' => $statementItem,
-                    ],
-                );
+                $transaction = Transaction::query()->create([
+                    ...$bankAttributes,
+                    'user_id' => $userId,
+                    'external_source' => 'monobank',
+                    'external_id' => $externalId,
+                    'category_id' => $category?->getKey(),
+                    'created_by' => $userId,
+                    'note' => trim(
+                        implode(' | ', array_filter([
+                            $statementItem['description'] ?? null,
+                            $statementItem['comment'] ?? null,
+                            $statementItem['counterName'] ?? null,
+                        ])),
+                    ),
+                ]);
 
-                if ($transaction->wasRecentlyCreated) {
-                    $importedCount++;
-                }
+                $existingTransactions->put($externalId, $transaction);
+                $importedCount++;
             }
 
             $account->forceFill([
@@ -220,14 +253,19 @@ class MonobankSyncService
 
     private function refreshAccountSnapshot(Account $account, array $monobankAccount): void
     {
-        $account->forceFill([
-            'name' => $this->formatMonobankAccountName($monobankAccount),
+        $attributes = [
             'currency' => $this->mapCurrencyCodeToIso((int) ($monobankAccount['currencyCode'] ?? 980)),
             'opening_balance' => 0,
             'balance' => $this->resolveEffectiveBalance($monobankAccount),
             'credit_limit' => $this->resolveCreditLimit($monobankAccount),
             'sync_meta' => $this->extractSyncMeta($monobankAccount),
-        ])->save();
+        ];
+
+        if (blank($account->name)) {
+            $attributes['name'] = $this->formatMonobankAccountName($monobankAccount);
+        }
+
+        $account->forceFill($attributes)->save();
     }
 
     /**

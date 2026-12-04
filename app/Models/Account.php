@@ -5,6 +5,7 @@ namespace App\Models;
 use App\Services\Accounts\AccountBalanceService;
 use Database\Factories\AccountFactory;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
+use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -26,6 +27,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
     'credit_limit',
     'is_archived',
 ])]
+#[Hidden(['sync_token'])]
 class Account extends Model
 {
     /** @use HasFactory<AccountFactory> */

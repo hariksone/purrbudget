@@ -8,14 +8,32 @@ use Illuminate\Contracts\Support\Htmlable;
 
 class CreateTransaction extends CreateRecord
 {
+    protected static string $resource = TransactionResource::class;
+
     public function getTitle(): string|Htmlable
     {
         return match (request()->string('type')->toString()) {
-            'expense' => __('budget.transactions.add_expense'),
+            'income' => __('budget.transactions.add_income'),
             'transfer' => __('budget.transactions.add_transfer'),
-            default => __('budget.transactions.add_income'),
+            default => __('budget.transactions.add_expense'),
         };
     }
 
-    protected static string $resource = TransactionResource::class;
+    /**
+     * @param  array<string, mixed>  $data
+     * @return array<string, mixed>
+     */
+    protected function mutateFormDataBeforeCreate(array $data): array
+    {
+        $userId = auth()->id();
+
+        $data['user_id'] = $userId;
+        $data['created_by'] = $userId;
+
+        if (($data['type'] ?? 'expense') !== 'transfer') {
+            $data['transfer_destination_account_id'] = null;
+        }
+
+        return $data;
+    }
 }

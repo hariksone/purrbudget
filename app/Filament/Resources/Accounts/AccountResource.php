@@ -5,13 +5,13 @@ namespace App\Filament\Resources\Accounts;
 use App\Filament\Resources\Accounts\Pages\ManageAccounts;
 use App\Models\Account;
 use App\Services\Monobank\MonobankSyncService;
+use App\Support\MoneyFormatter;
 use BackedEnum;
 use Filament\Actions\Action;
 use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
-use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
@@ -35,9 +35,6 @@ class AccountResource extends Resource
     {
         return $schema
             ->components([
-                Hidden::make('user_id')
-                    ->default(fn (): ?int => auth()->id())
-                    ->required(),
                 TextInput::make('name')
                     ->label(__('budget.common.name'))
                     ->required()
@@ -51,7 +48,9 @@ class AccountResource extends Resource
                     ->label(__('budget.common.currency'))
                     ->default('UAH')
                     ->required()
-                    ->maxLength(3),
+                    ->alpha()
+                    ->length(3)
+                    ->dehydrateStateUsing(fn (?string $state): string => strtoupper(trim((string) $state)) ?: 'UAH'),
                 TextInput::make('opening_balance')
                     ->label(__('budget.accounts.opening_balance'))
                     ->numeric()
@@ -96,12 +95,10 @@ class AccountResource extends Resource
                         }
 
                         return __('budget.accounts.credit_limit_amount', [
-                            'amount' => number_format((float) $record->credit_limit, 2, '.', ' '),
+                            'amount' => MoneyFormatter::format($record->credit_limit, $record->currency),
                         ]);
                     })
-                    ->formatStateUsing(fn ($state): string => __('budget.common.money', [
-                        'amount' => number_format((float) $state, 2, '.', ' '),
-                    ])),
+                    ->formatStateUsing(fn ($state, Account $record): string => MoneyFormatter::format($state, $record->currency)),
                 IconColumn::make('is_archived')
                     ->label(__('budget.accounts.archived'))
                     ->boolean(),
@@ -141,7 +138,12 @@ class AccountResource extends Resource
                                 ->send();
                         }
                     }),
-                EditAction::make(),
+                EditAction::make()
+                    ->mutateDataUsing(function (array $data): array {
+                        unset($data['user_id']);
+
+                        return $data;
+                    }),
                 DeleteAction::make(),
             ])
             ->toolbarActions([

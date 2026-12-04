@@ -9,7 +9,6 @@ use Filament\Actions\BulkActionGroup;
 use Filament\Actions\DeleteAction;
 use Filament\Actions\DeleteBulkAction;
 use Filament\Actions\EditAction;
-use Filament\Forms\Components\Hidden;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
@@ -17,6 +16,8 @@ use Filament\Schemas\Schema;
 use Filament\Tables\Columns\TextColumn;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Exists;
 use UnitEnum;
 
 class CategoryResource extends Resource
@@ -29,9 +30,6 @@ class CategoryResource extends Resource
     {
         return $schema
             ->components([
-                Hidden::make('user_id')
-                    ->default(fn (): ?int => auth()->id())
-                    ->required(),
                 TextInput::make('name')
                     ->label(__('budget.common.name'))
                     ->required()
@@ -49,8 +47,19 @@ class CategoryResource extends Resource
                     ->relationship(
                         'parent',
                         'name',
-                        modifyQueryUsing: fn (Builder $query): Builder => $query->where('user_id', auth()->id()),
+                        modifyQueryUsing: fn (Builder $query, ?Category $record): Builder => $query
+                            ->where('user_id', auth()->id())
+                            ->when(
+                                $record !== null,
+                                fn (Builder $parentQuery): Builder => $parentQuery->whereKeyNot($record->getKey()),
+                            ),
                     )
+                    ->rule(fn (?Category $record): Exists => Rule::exists('categories', 'id')
+                        ->where('user_id', auth()->id())
+                        ->when(
+                            $record !== null,
+                            fn (Exists $rule): Exists => $rule->whereNot('id', $record->getKey()),
+                        ))
                     ->getOptionLabelFromRecordUsing(fn (Category $record): string => $record->display_name)
                     ->searchable()
                     ->preload(),
@@ -88,7 +97,12 @@ class CategoryResource extends Resource
                     ->badge(),
             ])
             ->recordActions([
-                EditAction::make(),
+                EditAction::make()
+                    ->mutateDataUsing(function (array $data): array {
+                        unset($data['user_id']);
+
+                        return $data;
+                    }),
                 DeleteAction::make(),
             ])
             ->toolbarActions([

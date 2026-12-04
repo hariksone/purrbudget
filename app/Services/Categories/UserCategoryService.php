@@ -4,8 +4,9 @@ namespace App\Services\Categories;
 
 use App\Models\Category;
 use App\Models\User;
+use Illuminate\Support\Collection;
 
-class SpaceCategoryService
+class UserCategoryService
 {
     /**
      * @return list<array{system_key: string, name: string, type: string, color: string, icon: string}>
@@ -56,30 +57,81 @@ class SpaceCategoryService
     public function ensureDefaultCategories(User|int $user): void
     {
         $userId = $this->resolveUserId($user);
+        $existingKeys = Category::query()
+            ->where('user_id', $userId)
+            ->whereNotNull('system_key')
+            ->pluck('system_key')
+            ->flip();
+
+        $timestamp = now();
+        $missingRows = [];
 
         foreach ($this->defaultCategories() as $definition) {
-            Category::query()->updateOrCreate(
-                [
-                    'user_id' => $userId,
-                    'system_key' => $definition['system_key'],
-                ],
-                [
-                    'name' => $definition['name'],
-                    'type' => $definition['type'],
-                    'color' => $definition['color'],
-                    'icon' => $definition['icon'],
-                    'parent_id' => null,
-                ],
-            );
+            if ($existingKeys->has($definition['system_key'])) {
+                continue;
+            }
+
+            $missingRows[] = [
+                'user_id' => $userId,
+                'system_key' => $definition['system_key'],
+                'name' => $definition['name'],
+                'type' => $definition['type'],
+                'color' => $definition['color'],
+                'icon' => $definition['icon'],
+                'parent_id' => null,
+                'created_at' => $timestamp,
+                'updated_at' => $timestamp,
+            ];
+        }
+
+        if ($missingRows !== []) {
+            Category::query()->insert($missingRows);
         }
     }
 
-    public function matchMonobankCategory(User|int $user, array $statementItem): ?Category
+    /**
+     * @return Collection<string, Category>
+     */
+    public function systemCategoriesByKey(User|int $user): Collection
     {
         $userId = $this->resolveUserId($user);
 
         $this->ensureDefaultCategories($userId);
 
+        return Category::query()
+            ->where('user_id', $userId)
+            ->whereNotNull('system_key')
+            ->get()
+            ->keyBy('system_key');
+    }
+
+    /**
+     * @param  array<string, mixed>  $statementItem
+     * @param  Collection<string, Category>|null  $categoriesByKey
+     */
+    public function matchMonobankCategory(User|int $user, array $statementItem, ?Collection $categoriesByKey = null): ?Category
+    {
+        $systemKey = $this->resolveMonobankCategoryKey($statementItem);
+
+        if ($categoriesByKey !== null) {
+            return $categoriesByKey->get($systemKey);
+        }
+
+        $userId = $this->resolveUserId($user);
+
+        $this->ensureDefaultCategories($userId);
+
+        return Category::query()
+            ->where('user_id', $userId)
+            ->where('system_key', $systemKey)
+            ->first();
+    }
+
+    /**
+     * @param  array<string, mixed>  $statementItem
+     */
+    public function resolveMonobankCategoryKey(array $statementItem): string
+    {
         $amount = (int) ($statementItem['amount'] ?? 0);
         $description = mb_strtolower(trim(implode(' ', array_filter([
             $statementItem['description'] ?? null,
@@ -88,14 +140,9 @@ class SpaceCategoryService
         ]))));
         $mcc = (int) ($statementItem['mcc'] ?? 0);
 
-        $systemKey = $amount >= 0
+        return $amount >= 0
             ? $this->resolveIncomeCategoryKey($description)
             : $this->resolveExpenseCategoryKey($description, $mcc);
-
-        return Category::query()
-            ->where('user_id', $userId)
-            ->where('system_key', $systemKey)
-            ->first();
     }
 
     private function resolveIncomeCategoryKey(string $description): string
@@ -142,6 +189,9 @@ class SpaceCategoryService
         };
     }
 
+    /**
+     * @param  list<string>  $needles
+     */
     private function containsAny(string $haystack, array $needles): bool
     {
         foreach ($needles as $needle) {

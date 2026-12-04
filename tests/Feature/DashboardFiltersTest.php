@@ -8,6 +8,7 @@ use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Support\MoneyFormatter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 
@@ -95,11 +96,11 @@ test('dashboard widgets apply the selected period account and category filters',
     $this->actingAs($user);
 
     Livewire::test(BudgetOverview::class, ['pageFilters' => $filters])
-        ->assertSee('100.00 грн')
-        ->assertSee('40.00 грн')
-        ->assertDontSee('250.00 грн')
-        ->assertDontSee('999.00 грн')
-        ->assertDontSee('500.00 грн');
+        ->assertSee(MoneyFormatter::format(100))
+        ->assertSee(MoneyFormatter::format(40))
+        ->assertDontSee(MoneyFormatter::format(250))
+        ->assertDontSee(MoneyFormatter::format(999))
+        ->assertDontSee(MoneyFormatter::format(500));
 
     Livewire::test(AccountsBalanceOverview::class, ['pageFilters' => $filters])
         ->assertSee('Selected account')
@@ -108,4 +109,53 @@ test('dashboard widgets apply the selected period account and category filters',
     Livewire::test(ExpensesByCategoryChart::class, ['pageFilters' => $filters])
         ->assertSee('Selected category')
         ->assertDontSee('Other category');
+});
+
+test('dashboard widgets display multi-currency totals separately without mixing currencies', function () {
+    $user = User::factory()->create();
+
+    $uahAccount = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'UAH Card',
+        'currency' => 'UAH',
+        'opening_balance' => 1000,
+        'balance' => 1000,
+    ]);
+    $usdAccount = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'USD Card',
+        'currency' => 'USD',
+        'opening_balance' => 250,
+        'balance' => 250,
+    ]);
+
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $uahAccount->id,
+        'created_by' => $user->id,
+        'type' => 'income',
+        'amount' => 500,
+        'happened_at' => now(),
+    ]);
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $usdAccount->id,
+        'created_by' => $user->id,
+        'type' => 'expense',
+        'amount' => 45,
+        'happened_at' => now(),
+    ]);
+
+    $this->actingAs($user);
+
+    Livewire::test(BudgetOverview::class)
+        ->assertSee(MoneyFormatter::format(1500, 'UAH'))
+        ->assertSee('205.00 USD')
+        ->assertSee(MoneyFormatter::format(500, 'UAH'))
+        ->assertSee('45.00 USD')
+        ->assertDontSee(MoneyFormatter::format(1705, 'UAH'));
+
+    Livewire::test(AccountsBalanceOverview::class)
+        ->assertSee(MoneyFormatter::format(1500, 'UAH'))
+        ->assertSee('205.00 USD');
 });

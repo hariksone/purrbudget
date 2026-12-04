@@ -214,8 +214,12 @@
         }
 
         .mur-accounts-widget__sync-state {
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+            max-width: 100%;
             border-radius: 999px;
-            padding: 4px 8px;
+            padding: 4px 10px;
             font-size: 10px;
             font-weight: 600;
             line-height: 1.35;
@@ -378,12 +382,12 @@
                                 </div>
 
                                 @if ($account->sync_source === 'monobank')
-                                    <div class="mur-accounts-widget__sync-status" style="min-width: 500px;">
+                                    <div class="mur-accounts-widget__sync-status">
                                         @if ($account->last_synced_at)
                                             <span class="mur-accounts-widget__sync-state">
+                                                <span>{{ __('budget.accounts.last_synced_at', ['time' => $account->last_synced_at->format('d.m.Y H:i')]) }}</span>
                                                 <button
                                                     type="button"
-                                                    style="float: right"
                                                     class="mur-accounts-widget__sync-button"
                                                     aria-label="{{ __('budget.accounts.sync_action') }}"
                                                     data-tooltip="{{ __('budget.accounts.sync_action') }}"
@@ -393,7 +397,6 @@
                                                 >
                                                     <x-filament::icon icon="heroicon-m-arrow-path" />
                                                 </button>
-                                                {!! __('budget.accounts.last_synced_at', ['time' => $account->last_synced_at->format('d.m.Y H:i')]) !!}
                                             </span>
                                         @endif
 
@@ -408,12 +411,12 @@
 
                             <div class="mur-accounts-widget__balance">
                                 <div class="mur-accounts-widget__amount">
-                                    {{ __('budget.common.money', ['amount' => number_format((float) $account->balance, 2, '.', ' ')]) }}
+                                    {{ \App\Support\MoneyFormatter::format($account->balance, $account->currency) }}
                                 </div>
 
                                 @if ((float) $account->credit_limit > 0)
                                     <div class="mur-accounts-widget__limit">
-                                        {{ __('budget.accounts.credit_limit_amount', ['amount' => number_format((float) $account->credit_limit, 2, '.', ' ')]) }}
+                                        {{ __('budget.accounts.credit_limit_amount', ['amount' => \App\Support\MoneyFormatter::format($account->credit_limit, $account->currency)]) }}
                                     </div>
                                 @endif
                             </div>
