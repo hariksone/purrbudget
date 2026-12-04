@@ -18,6 +18,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Forms\Components\Toggle;
 use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Section;
+use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
@@ -103,13 +104,36 @@ class EditProfile extends BaseEditProfile
                         Select::make('report_frequency')
                             ->label(__('budget.reports.frequency'))
                             ->options([
+                                'none' => __('budget.reports.frequencies.none'),
                                 'weekly' => __('budget.reports.frequencies.weekly'),
                                 'monthly' => __('budget.reports.frequencies.monthly'),
                             ])
-                            ->formatStateUsing(fn (?string $state): string => in_array($state, ['weekly', 'monthly'], true) ? $state : 'weekly')
+                            ->formatStateUsing(fn (?string $state): string => in_array($state, ['none', 'weekly', 'monthly'], true) ? $state : 'weekly')
                             ->default('weekly')
-                            ->in(['weekly', 'monthly'])
+                            ->in(['none', 'weekly', 'monthly'])
+                            ->live()
                             ->required(),
+                        TextInput::make('report_send_time')
+                            ->label(__('budget.reports.send_time'))
+                            ->helperText(__('budget.reports.send_time_help'))
+                            ->type('time')
+                            ->formatStateUsing(fn (?string $state): string => User::normalizeReportSendTime($state) ?? User::DEFAULT_REPORT_SEND_TIME)
+                            ->default(User::DEFAULT_REPORT_SEND_TIME)
+                            ->rule('date_format:H:i')
+                            ->visible(fn (Get $get): bool => ($get('report_frequency') ?? 'weekly') !== 'none')
+                            ->required(fn (Get $get): bool => ($get('report_frequency') ?? 'weekly') !== 'none'),
+                        Toggle::make('daily_report_enabled')
+                            ->label(__('budget.reports.daily_enabled'))
+                            ->live(),
+                        TextInput::make('daily_report_send_time')
+                            ->label(__('budget.reports.daily_send_time'))
+                            ->helperText(__('budget.reports.daily_send_time_help'))
+                            ->type('time')
+                            ->formatStateUsing(fn (?string $state): string => User::normalizeReportSendTime($state) ?? User::DEFAULT_DAILY_REPORT_SEND_TIME)
+                            ->default(User::DEFAULT_DAILY_REPORT_SEND_TIME)
+                            ->rule('date_format:H:i')
+                            ->visible(fn (Get $get): bool => (bool) $get('daily_report_enabled'))
+                            ->required(fn (Get $get): bool => (bool) $get('daily_report_enabled')),
                         Toggle::make('email_reports_enabled')
                             ->label(__('budget.reports.email_enabled')),
                         Toggle::make('telegram_reports_enabled')

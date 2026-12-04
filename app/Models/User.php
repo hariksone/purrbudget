@@ -36,9 +36,13 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
     'email_reports_enabled',
     'telegram_reports_enabled',
     'report_frequency',
+    'report_send_time',
+    'daily_report_enabled',
+    'daily_report_send_time',
     'notify_budget_alerts',
     'notify_monobank_failures',
     'last_report_sent_at',
+    'last_daily_report_sent_at',
 ])]
 #[Hidden(['password', 'remember_token'])]
 class User extends Authenticatable implements FilamentUser, HasLocalePreference, PasskeyUser
@@ -47,6 +51,10 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
     use HasFactory, Notifiable, PasskeyAuthenticatable;
 
     public const DEFAULT_TIMEZONE = 'Europe/Kyiv';
+
+    public const DEFAULT_REPORT_SEND_TIME = '09:00';
+
+    public const DEFAULT_DAILY_REPORT_SEND_TIME = '21:00';
 
     /**
      * @return array<string, string>
@@ -205,6 +213,27 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
         return self::normalizeTimezone($this->timezone) ?? self::DEFAULT_TIMEZONE;
     }
 
+    public static function normalizeReportSendTime(?string $time): ?string
+    {
+        $trimmed = trim((string) $time);
+
+        if (! preg_match('/^([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)?$/', $trimmed, $matches)) {
+            return null;
+        }
+
+        return "{$matches[1]}:{$matches[2]}";
+    }
+
+    public function preferredReportSendTime(): string
+    {
+        return self::normalizeReportSendTime($this->report_send_time) ?? self::DEFAULT_REPORT_SEND_TIME;
+    }
+
+    public function preferredDailyReportSendTime(): string
+    {
+        return self::normalizeReportSendTime($this->daily_report_send_time) ?? self::DEFAULT_DAILY_REPORT_SEND_TIME;
+    }
+
     protected function casts(): array
     {
         return [
@@ -213,9 +242,11 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
             'telegram_linked_at' => 'datetime',
             'email_reports_enabled' => 'boolean',
             'telegram_reports_enabled' => 'boolean',
+            'daily_report_enabled' => 'boolean',
             'notify_budget_alerts' => 'boolean',
             'notify_monobank_failures' => 'boolean',
             'last_report_sent_at' => 'datetime',
+            'last_daily_report_sent_at' => 'datetime',
         ];
     }
 }

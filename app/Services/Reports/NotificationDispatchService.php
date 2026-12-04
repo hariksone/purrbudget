@@ -28,9 +28,15 @@ class NotificationDispatchService
     /**
      * @return array{email: bool, telegram: bool}
      */
-    public function sendReportToUser(User $user, ?Carbon $from = null, ?Carbon $to = null, bool $force = false): array
-    {
-        return $this->withLocale($user->preferredLocale(), function () use ($user, $from, $to, $force): array {
+    public function sendReportToUser(
+        User $user,
+        ?Carbon $from = null,
+        ?Carbon $to = null,
+        bool $force = false,
+        ?Carbon $sentAt = null,
+        string $sentAtColumn = 'last_report_sent_at',
+    ): array {
+        return $this->withLocale($user->preferredLocale(), function () use ($user, $from, $to, $force, $sentAt, $sentAtColumn): array {
             [$periodFrom, $periodTo] = $this->resolveReportPeriod($user, $from, $to);
             $summary = $this->budgetReportService->buildSummary($user, $periodFrom, $periodTo);
 
@@ -47,8 +53,8 @@ class NotificationDispatchService
                 $telegramSent = $this->telegramClient->sendMessage((string) $user->telegram_chat_id, $message);
             }
 
-            if ($emailSent || $telegramSent) {
-                $user->forceFill(['last_report_sent_at' => now()])->saveQuietly();
+            if (($emailSent || $telegramSent) && in_array($sentAtColumn, ['last_report_sent_at', 'last_daily_report_sent_at'], true)) {
+                $user->forceFill([$sentAtColumn => ($sentAt ?? now())->copy()->utc()])->saveQuietly();
             }
 
             return [
@@ -61,7 +67,7 @@ class NotificationDispatchService
     public function dispatchScheduledReports(?Carbon $now = null): int
     {
         $reference = ($now ?? now())->copy();
-        $sentUsersCount = 0;
+        $sentReportsCount = 0;
 
         User::query()
             ->where(function (Builder $query): void {
@@ -69,29 +75,39 @@ class NotificationDispatchService
                     ->orWhere('telegram_reports_enabled', true);
             })
             ->lazyById(100)
-            ->each(function (User $user) use ($reference, &$sentUsersCount): void {
-                if (! $this->isReportDue($user, $reference)) {
-                    return;
+            ->each(function (User $user) use ($reference, &$sentReportsCount): void {
+                if ($this->isPeriodicReportDue($user, $reference)) {
+                    [$from, $to] = $this->resolvePeriodicReportPeriod($user, $reference);
+                    $result = $this->sendReportToUser(
+                        $user,
+                        $from,
+                        $to,
+                        sentAt: $reference,
+                        sentAtColumn: 'last_report_sent_at',
+                    );
+
+                    if ($result['email'] || $result['telegram']) {
+                        $sentReportsCount++;
+                    }
                 }
 
-                [$from, $to] = $user->report_frequency === 'monthly'
-                    ? [
-                        $reference->copy()->subMonthNoOverflow()->startOfMonth(),
-                        $reference->copy()->subMonthNoOverflow()->endOfMonth(),
-                    ]
-                    : [
-                        $reference->copy()->subDays(7)->startOfDay(),
-                        $reference->copy()->subDay()->endOfDay(),
-                    ];
+                if ($this->isDailyReportDue($user, $reference)) {
+                    [$from, $to] = $this->resolveDailyReportPeriod($user, $reference);
+                    $result = $this->sendReportToUser(
+                        $user,
+                        $from,
+                        $to,
+                        sentAt: $reference,
+                        sentAtColumn: 'last_daily_report_sent_at',
+                    );
 
-                $result = $this->sendReportToUser($user, $from, $to);
-
-                if ($result['email'] || $result['telegram']) {
-                    $sentUsersCount++;
+                    if ($result['email'] || $result['telegram']) {
+                        $sentReportsCount++;
+                    }
                 }
             });
 
-        return $sentUsersCount;
+        return $sentReportsCount;
     }
 
     public function notifyMonobankSyncFailure(Account $account, ?string $errorMessage = null): void
@@ -176,29 +192,128 @@ class NotificationDispatchService
             return [$from, $to];
         }
 
-        if ($user->report_frequency === 'monthly') {
-            return [now()->startOfMonth(), now()->endOfDay()];
+        $localNow = now($user->preferredTimezone());
+
+        if ($user->report_frequency === 'none' && $user->daily_report_enabled) {
+            return [
+                $localNow->copy()->startOfDay(),
+                $localNow->copy()->endOfDay(),
+            ];
         }
 
-        return [now()->subDays(6)->startOfDay(), now()->endOfDay()];
+        if ($user->report_frequency === 'monthly') {
+            return [
+                $localNow->copy()->startOfMonth(),
+                $localNow->copy()->endOfDay(),
+            ];
+        }
+
+        return [
+            $localNow->copy()->subDays(6)->startOfDay(),
+            $localNow->copy()->endOfDay(),
+        ];
     }
 
-    private function isReportDue(User $user, Carbon $now): bool
+    /**
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    private function resolvePeriodicReportPeriod(User $user, Carbon $reference): array
     {
-        if ($user->report_frequency === 'monthly') {
-            if ($now->day !== 1) {
-                return false;
-            }
+        $localNow = $reference->copy()->timezone($user->preferredTimezone());
 
-            return $user->last_report_sent_at === null
-                || $user->last_report_sent_at->lt($now->copy()->startOfMonth());
+        if ($user->report_frequency === 'monthly') {
+            return [
+                $localNow->copy()->subMonthNoOverflow()->startOfMonth(),
+                $localNow->copy()->subMonthNoOverflow()->endOfMonth(),
+            ];
         }
 
-        if (! $now->isMonday()) {
+        return [
+            $localNow->copy()->subDays(7)->startOfDay(),
+            $localNow->copy()->subDay()->endOfDay(),
+        ];
+    }
+
+    /**
+     * @return array{0: Carbon, 1: Carbon}
+     */
+    private function resolveDailyReportPeriod(User $user, Carbon $reference): array
+    {
+        $localNow = $reference->copy()->timezone($user->preferredTimezone());
+        [$sendHour] = $this->parseSendTime($user->preferredDailyReportSendTime());
+        $targetDay = $sendHour < 12
+            ? $localNow->copy()->subDay()
+            : $localNow->copy();
+
+        return [
+            $targetDay->copy()->startOfDay(),
+            $targetDay->copy()->endOfDay(),
+        ];
+    }
+
+    private function isPeriodicReportDue(User $user, Carbon $now): bool
+    {
+        if (! in_array($user->report_frequency, ['weekly', 'monthly'], true)) {
             return false;
         }
 
-        return $user->last_report_sent_at === null
-            || $user->last_report_sent_at->lt($now->copy()->subDays(6));
+        $timezone = $user->preferredTimezone();
+        $localNow = $now->copy()->timezone($timezone);
+        [$sendHour, $sendMinute] = $this->parseSendTime($user->preferredReportSendTime());
+        $scheduledToday = $localNow->copy()->setTime($sendHour, $sendMinute, 0);
+
+        if ($localNow->lt($scheduledToday)) {
+            return false;
+        }
+
+        $lastSentLocal = $user->last_report_sent_at?->copy()->timezone($timezone);
+
+        if ($user->report_frequency === 'monthly') {
+            if ($localNow->day !== 1) {
+                return false;
+            }
+
+            return $lastSentLocal === null
+                || $lastSentLocal->lt($localNow->copy()->startOfMonth());
+        }
+
+        if (! $localNow->isMonday()) {
+            return false;
+        }
+
+        return $lastSentLocal === null
+            || $lastSentLocal->lt($localNow->copy()->subDays(6));
+    }
+
+    private function isDailyReportDue(User $user, Carbon $now): bool
+    {
+        if (! $user->daily_report_enabled) {
+            return false;
+        }
+
+        $timezone = $user->preferredTimezone();
+        $localNow = $now->copy()->timezone($timezone);
+        [$sendHour, $sendMinute] = $this->parseSendTime($user->preferredDailyReportSendTime());
+        $scheduledToday = $localNow->copy()->setTime($sendHour, $sendMinute, 0);
+
+        if ($localNow->lt($scheduledToday)) {
+            return false;
+        }
+
+        $lastSentLocal = $user->last_daily_report_sent_at?->copy()->timezone($timezone);
+
+        return $lastSentLocal === null
+            || $lastSentLocal->lt($localNow->copy()->startOfDay());
+    }
+
+    /**
+     * @return array{0: int, 1: int}
+     */
+    private function parseSendTime(string $time): array
+    {
+        $normalized = User::normalizeReportSendTime($time) ?? User::DEFAULT_REPORT_SEND_TIME;
+        [$hour, $minute] = explode(':', $normalized);
+
+        return [(int) $hour, (int) $minute];
     }
 }

@@ -18,4 +18,4 @@ Schedule::command('currency:sync-rates')
     ->everySixHours();
 
 Schedule::command('reports:send-scheduled')
-    ->dailyAt('09:00');
+    ->everyMinute();

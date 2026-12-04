@@ -1,5 +1,6 @@
 <?php
 
+use App\Filament\Pages\Auth\EditProfile;
 use App\Jobs\SyncMonobankAccount;
 use App\Mail\BudgetSummaryReportMail;
 use App\Models\Account;
@@ -14,6 +15,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
 
@@ -103,7 +105,124 @@ test('scheduled reports send email and telegram summaries on schedule without du
         ->first(fn ($scheduledEvent): bool => str_contains($scheduledEvent->command, 'reports:send-scheduled'));
 
     expect($event)->not->toBeNull()
-        ->and($event->expression)->toBe('0 9 * * *');
+        ->and($event->expression)->toBe('* * * * *');
+});
+
+test('user can receive both weekly and daily reports at different times without blocking each other', function () {
+    config([
+        'services.telegram.bot_token' => 'bot-token',
+    ]);
+
+    Http::fake([
+        'https://api.telegram.org/*' => Http::response(['ok' => true]),
+    ]);
+
+    $combinedUser = User::factory()->create([
+        'locale' => 'uk',
+        'timezone' => 'Europe/Kyiv',
+        'telegram_id' => '404001',
+        'telegram_chat_id' => '404001',
+        'telegram_reports_enabled' => true,
+        'email_reports_enabled' => false,
+        'report_frequency' => 'weekly',
+        'report_send_time' => '09:00',
+        'daily_report_enabled' => true,
+        'daily_report_send_time' => '21:30',
+    ]);
+
+    $dailyOnlyMorningUser = User::factory()->create([
+        'locale' => 'uk',
+        'timezone' => 'Europe/Kyiv',
+        'telegram_id' => '404002',
+        'telegram_chat_id' => '404002',
+        'telegram_reports_enabled' => true,
+        'email_reports_enabled' => false,
+        'report_frequency' => 'none',
+        'daily_report_enabled' => true,
+        'daily_report_send_time' => '08:30',
+    ]);
+
+    $account = Account::factory()->create([
+        'user_id' => $combinedUser->id,
+        'currency' => 'UAH',
+    ]);
+
+    // Monday, 2026-12-07 expense
+    Transaction::factory()->create([
+        'user_id' => $combinedUser->id,
+        'account_id' => $account->id,
+        'created_by' => $combinedUser->id,
+        'type' => 'expense',
+        'amount' => 250,
+        'happened_at' => '2026-12-07 12:00:00',
+    ]);
+
+    $service = app(NotificationDispatchService::class);
+
+    // Monday 08:29 Kyiv (06:29 UTC) -> nobody due yet
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 06:29:00', 'UTC')))->toBe(0);
+
+    // Monday 08:30 Kyiv (06:30 UTC) -> daily-only morning user gets yesterday's summary (06.12.2026)
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 06:30:00', 'UTC')))->toBe(1);
+
+    Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '404002'
+        && str_contains((string) $request['text'], '06.12.2026'));
+
+    // Monday 09:00 Kyiv (07:00 UTC) -> combined user gets their weekly report (30.11.2026 – 06.12.2026), daily waits until 21:30
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 07:00:00', 'UTC')))->toBe(1);
+
+    Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '404001'
+        && str_contains((string) $request['text'], '30.11.2026')
+        && str_contains((string) $request['text'], '06.12.2026'));
+
+    // Monday 21:29 Kyiv (19:29 UTC) -> evening daily report not due yet
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 19:29:00', 'UTC')))->toBe(0);
+
+    // Monday 21:30 Kyiv (19:30 UTC) -> combined user ALSO gets today's daily report (07.12.2026) with 250 UAH expense
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 19:30:00', 'UTC')))->toBe(1);
+
+    Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '404001'
+        && str_contains((string) $request['text'], '07.12.2026')
+        && str_contains((string) $request['text'], '250.00'));
+
+    // Monday 21:45 Kyiv -> no duplicates for either report
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 19:45:00', 'UTC')))->toBe(0);
+
+    // Tuesday 21:30 Kyiv -> both users get daily reports, weekly is not due on Tuesday
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-08 19:30:00', 'UTC')))->toBe(2);
+});
+
+test('user can configure both weekly and daily reports with separate send times in profile settings', function () {
+    $user = User::factory()->create([
+        'base_currency' => 'UAH',
+        'report_frequency' => 'weekly',
+        'report_send_time' => '09:00',
+        'daily_report_enabled' => false,
+        'daily_report_send_time' => '21:00',
+    ]);
+
+    $this->actingAs($user);
+
+    Livewire::test(EditProfile::class)
+        ->fillForm([
+            'name' => $user->name,
+            'email' => $user->email,
+            'locale' => 'uk',
+            'timezone' => 'Europe/Kyiv',
+            'base_currency' => 'UAH',
+            'report_frequency' => 'weekly',
+            'report_send_time' => '09:30',
+            'daily_report_enabled' => true,
+            'daily_report_send_time' => '21:15',
+            'telegram_reports_enabled' => true,
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    expect($user->fresh()->report_frequency)->toBe('weekly')
+        ->and($user->fresh()->report_send_time)->toBe('09:30')
+        ->and($user->fresh()->daily_report_enabled)->toBeTrue()
+        ->and($user->fresh()->daily_report_send_time)->toBe('21:15');
 });
 
 test('failed monobank sync job sends a throttled telegram alert to account owner', function () {

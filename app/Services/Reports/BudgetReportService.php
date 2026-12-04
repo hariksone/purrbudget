@@ -34,6 +34,9 @@ class BudgetReportService
      */
     public function buildSummary(User $user, Carbon $from, Carbon $to): array
     {
+        $timezone = $user->preferredTimezone();
+        $rangeStart = $from->copy()->timezone($timezone)->startOfDay()->utc();
+        $rangeEnd = $to->copy()->timezone($timezone)->endOfDay()->utc();
         $baseCurrency = $user->preferredBaseCurrency();
         $ratesToUah = $this->currencyExchangeService->ratesToUah();
 
@@ -41,7 +44,7 @@ class BudgetReportService
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->where('transactions.user_id', $user->getKey())
             ->where('transactions.type', 'income')
-            ->whereBetween('transactions.happened_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
             ->groupBy('accounts.currency')
             ->pluck('total_amount', 'currency')
@@ -51,7 +54,7 @@ class BudgetReportService
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->where('transactions.user_id', $user->getKey())
             ->where('transactions.type', 'expense')
-            ->whereBetween('transactions.happened_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->selectRaw("COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount")
             ->groupBy('accounts.currency')
             ->pluck('total_amount', 'currency')
@@ -72,7 +75,7 @@ class BudgetReportService
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->where('transactions.user_id', $user->getKey())
             ->where('transactions.type', 'expense')
-            ->whereBetween('transactions.happened_at', [$from->copy()->startOfDay(), $to->copy()->endOfDay()])
+            ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->selectRaw('categories.id as category_id')
             ->selectRaw('categories.system_key as category_system_key')
             ->selectRaw('COALESCE(categories.name, ?) as category_name', [__('budget.categories.without_category')])
@@ -112,7 +115,11 @@ class BudgetReportService
             ->all();
 
         $budgetAlerts = $this->budgetProgressService
-            ->progressForUser($user, $from->copy()->startOfMonth(), $to->copy()->endOfMonth())
+            ->progressForUser(
+                $user,
+                $from->copy()->timezone($timezone)->startOfMonth()->utc(),
+                $to->copy()->timezone($timezone)->endOfMonth()->utc(),
+            )
             ->filter(fn (array $item): bool => in_array($item['status'], ['warning', 'exceeded'], true))
             ->map(fn (array $item): array => [
                 'category' => (string) ($item['budget']->category?->display_name ?? __('budget.categories.without_category')),
@@ -131,8 +138,6 @@ class BudgetReportService
             ->orderBy('name')
             ->pluck('name')
             ->all();
-
-        $timezone = $user->preferredTimezone();
 
         return [
             'period_from' => $from->copy()->timezone($timezone)->format('d.m.Y'),

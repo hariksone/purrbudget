@@ -159,7 +159,7 @@ Built-in scheduled commands (`routes/console.php`):
 | `monobank:dispatch-syncs` | Hourly | Synchronize connected Monobank accounts |
 | `currency:sync-rates` | Every 6 hours | Refresh currency exchange rates from Monobank API |
 | `recurring:process-due` | Daily at 08:00 | Create due automatic recurring transactions |
-| `reports:send-scheduled` | Daily at 09:00 | Send scheduled weekly/monthly Email & Telegram reports |
+| `reports:send-scheduled` | Every minute | Send due daily/weekly/monthly Email & Telegram reports at each user's configured time |
 
 ## Testing & Code Style
 
