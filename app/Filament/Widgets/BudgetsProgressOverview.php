@@ -1,0 +1,80 @@
+<?php
+
+namespace App\Filament\Widgets;
+
+use App\Models\Budget;
+use App\Services\Budgets\BudgetProgressService;
+use Carbon\Carbon;
+use Filament\Widgets\Concerns\InteractsWithPageFilters;
+use Filament\Widgets\Widget;
+use Illuminate\Support\Collection;
+
+class BudgetsProgressOverview extends Widget
+{
+    use InteractsWithPageFilters;
+
+    protected static ?int $sort = 5;
+
+    protected string $view = 'filament.widgets.budgets-progress-overview';
+
+    protected int|string|array $columnSpan = 'full';
+
+    public static function canView(): bool
+    {
+        $userId = auth()->id();
+
+        if (! $userId) {
+            return false;
+        }
+
+        return Budget::query()
+            ->where('user_id', $userId)
+            ->where('is_active', true)
+            ->exists();
+    }
+
+    /**
+     * @return array{
+     *     items: Collection<int, array{
+     *         budget: Budget,
+     *         spent: float,
+     *         limit: float,
+     *         remaining: float,
+     *         percentage: float,
+     *         bar_percentage: float,
+     *         status: string
+     *     }>
+     * }
+     */
+    protected function getViewData(): array
+    {
+        $userId = auth()->id();
+
+        if (! $userId) {
+            return ['items' => collect()];
+        }
+
+        $filters = $this->filters ?? [];
+
+        $periodStart = filled($filters['date_from'] ?? null)
+            ? Carbon::parse($filters['date_from'])
+            : now()->startOfMonth();
+
+        $periodEnd = filled($filters['date_to'] ?? null)
+            ? Carbon::parse($filters['date_to'])
+            : $periodStart->copy()->endOfMonth();
+
+        $accountId = filled($filters['account_id'] ?? null) ? (int) $filters['account_id'] : null;
+        $categoryId = filled($filters['category_id'] ?? null) ? (int) $filters['category_id'] : null;
+
+        return [
+            'items' => app(BudgetProgressService::class)->progressForUser(
+                (int) $userId,
+                $periodStart,
+                $periodEnd,
+                $accountId,
+                $categoryId,
+            ),
+        ];
+    }
+}

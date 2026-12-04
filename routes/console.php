@@ -10,3 +10,6 @@ Artisan::command('inspire', function () {
 
 Schedule::command('monobank:dispatch-syncs')
     ->hourly();
+
+Schedule::command('recurring:process-due')
+    ->dailyAt('08:00');

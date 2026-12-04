@@ -3,6 +3,7 @@
 namespace App\Services\Monobank;
 
 use App\Models\Account;
+use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use App\Services\Categories\CategoryRuleMatcher;
 use App\Services\Categories\UserCategoryService;
@@ -35,6 +36,61 @@ class MonobankSyncService
                 $account['id'] => $this->formatMonobankAccountOption($account),
             ])
             ->all();
+    }
+
+    /**
+     * @return array<string, string>
+     */
+    public function getJarOptions(string $token): array
+    {
+        return collect($this->monobankClient->clientInfo($token)['jars'] ?? [])
+            ->filter(fn (mixed $jar): bool => is_array($jar) && filled($jar['id'] ?? null))
+            ->mapWithKeys(fn (array $jar): array => [
+                (string) $jar['id'] => $this->formatMonobankJarOption($jar),
+            ])
+            ->all();
+    }
+
+    public function importJar(string $token, string $jarId, ?int $userId = null): SavingsGoal
+    {
+        if (blank($userId)) {
+            throw new RuntimeException('User is required for Monobank jar import.');
+        }
+
+        $clientInfo = $this->monobankClient->clientInfo($token);
+        $jar = collect($clientInfo['jars'] ?? [])->firstWhere('id', $jarId);
+
+        if (! is_array($jar)) {
+            throw new RuntimeException('Selected Monobank jar was not found.');
+        }
+
+        $goal = SavingsGoal::query()->firstOrNew([
+            'user_id' => $userId,
+            'external_source' => 'monobank_jar',
+            'external_id' => (string) $jar['id'],
+        ]);
+
+        $this->applyJarSnapshot($goal, $jar, $token);
+
+        return $goal->fresh();
+    }
+
+    public function syncJar(SavingsGoal $goal): SavingsGoal
+    {
+        if ($goal->external_source !== 'monobank_jar' || blank($goal->sync_token) || blank($goal->external_id)) {
+            throw new RuntimeException('Savings goal is not configured for Monobank jar sync.');
+        }
+
+        $clientInfo = $this->monobankClient->clientInfo($goal->sync_token);
+        $jar = collect($clientInfo['jars'] ?? [])->firstWhere('id', $goal->external_id);
+
+        if (! is_array($jar)) {
+            throw new RuntimeException('Monobank jar was not found in client info.');
+        }
+
+        $this->applyJarSnapshot($goal, $jar);
+
+        return $goal->fresh();
     }
 
     /**
@@ -454,5 +510,62 @@ class MonobankSyncService
     private function resolveCreditLimit(array $monobankAccount): float
     {
         return round(((int) ($monobankAccount['creditLimit'] ?? 0)) / 100, 2);
+    }
+
+    /**
+     * @param  array<string, mixed>  $jar
+     */
+    private function formatMonobankJarOption(array $jar): string
+    {
+        $title = trim((string) ($jar['title'] ?? 'Mono jar'));
+        $currency = $this->mapCurrencyCodeToIso((int) ($jar['currencyCode'] ?? 980));
+        $balance = Number::format(((int) ($jar['balance'] ?? 0)) / 100, 2);
+        $goalAmount = ((int) ($jar['goal'] ?? 0)) / 100;
+
+        $details = [
+            $title,
+            "{$balance} {$currency}",
+        ];
+
+        if ($goalAmount > 0) {
+            $details[] = __('budget.savings_goals.jar_goal_short', [
+                'amount' => Number::format($goalAmount, 2),
+                'currency' => $currency,
+            ]);
+        }
+
+        return implode(' · ', $details);
+    }
+
+    /**
+     * @param  array<string, mixed>  $jar
+     */
+    private function applyJarSnapshot(SavingsGoal $goal, array $jar, ?string $token = null): void
+    {
+        $currency = $this->mapCurrencyCodeToIso((int) ($jar['currencyCode'] ?? 980));
+        $currentAmount = round(((int) ($jar['balance'] ?? 0)) / 100, 2);
+        $jarGoal = round(((int) ($jar['goal'] ?? 0)) / 100, 2);
+
+        $targetAmount = $jarGoal > 0
+            ? $jarGoal
+            : ((float) $goal->target_amount > 0 ? (float) $goal->target_amount : max($currentAmount, 1.0));
+
+        $attributes = [
+            'currency' => $currency,
+            'current_amount' => $currentAmount,
+            'target_amount' => $targetAmount,
+            'is_completed' => $targetAmount > 0 && $currentAmount >= $targetAmount,
+            'last_synced_at' => now(),
+        ];
+
+        if (! $goal->exists || blank($goal->name)) {
+            $attributes['name'] = trim((string) ($jar['title'] ?? '')) ?: 'Mono jar';
+        }
+
+        if ($token !== null) {
+            $attributes['sync_token'] = $token;
+        }
+
+        $goal->forceFill($attributes)->save();
     }
 }

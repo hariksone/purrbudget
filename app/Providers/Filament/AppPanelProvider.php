@@ -5,7 +5,10 @@ namespace App\Providers\Filament;
 use App\Filament\Pages\Dashboard;
 use App\Filament\Widgets\AccountsBalanceOverview;
 use App\Filament\Widgets\BudgetOverview;
+use App\Filament\Widgets\BudgetsProgressOverview;
 use App\Filament\Widgets\ExpensesByCategoryChart;
+use App\Filament\Widgets\SavingsGoalsOverview;
+use App\Filament\Widgets\UpcomingRecurringWidget;
 use Filament\Auth\Pages\Login;
 use Filament\Http\Middleware\Authenticate;
 use Filament\Http\Middleware\AuthenticateSession;
@@ -71,6 +74,9 @@ class AppPanelProvider extends PanelProvider
                 BudgetOverview::class,
                 AccountsBalanceOverview::class,
                 ExpensesByCategoryChart::class,
+                BudgetsProgressOverview::class,
+                UpcomingRecurringWidget::class,
+                SavingsGoalsOverview::class,
             ])
             ->middleware([
                 EncryptCookies::class,
