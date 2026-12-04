@@ -1,22 +1,15 @@
 # PurrBudget
 
-PurrBudget is a personal finance and budget tracker built with Laravel and Filament. It helps you manage multi-currency accounts, transactions, category budgets, recurring payments, and savings goals from a single dashboard — with Monobank account/jar synchronization and a Telegram bot for sign-in, quick logging, and scheduled reports.
-
-## Screenshots
-
-### Dashboard
-
-![PurrBudget dashboard](docs/screenshots/dashboard.png)
-
-### Transactions
-
-![PurrBudget transactions](docs/screenshots/transactions.png)
+PurrBudget is a personal and family finance tracker built with Laravel and Filament. It helps you manage multi-currency accounts, transactions, category budgets, recurring payments, and savings goals from a single Light & Dark Mode dashboard — with Monobank card/jar synchronization and a Telegram bot for sign-in, quick logging, interactive buttons, and scheduled reports.
 
 ## Features
 
 ### Authentication & Account Management
 - Email/password registration and sign-in, Passkeys support, and **Telegram bot sign-in** (with native phone number confirmation for new users)
-- Ukrainian and English interfaces with a language switcher on the sign-in screen and inside the panel
+- Telegram-registered users can add a real email address and set an initial password in profile settings without needing a prior password
+- Unified Ukrainian and English language preference in profile settings (synced with the topbar switcher) applied across the website, Telegram bot, alerts, and reports
+- Per-user **timezone** setting (defaults to `Europe/Kyiv`; timestamps stored in UTC and displayed in each user's local timezone across timelines, forms, filters, sync timestamps, and exports)
+- Light and Dark Mode support with responsive mobile layouts
 - Profile settings for preferred base currency, phone number, Telegram connection, and notification preferences
 - Permanent self-service account deletion that removes all user data atomically
 - Strict per-user data isolation across all resources, widgets, and exports
@@ -26,9 +19,11 @@ PurrBudget is a personal finance and budget tracker built with Laravel and Filam
 - Selective **Share with family** toggle on accounts, monthly budgets, and savings goals while private items stay hidden
 - Editors can record and manage transactions on shared accounts (with author attribution in the timeline) and contribute to shared goals, while Monobank tokens stay private to account owners
 - Scope filter (`All accessible` / `Mine only` / `Family only`) across the dashboard, widgets, transactions, and CSV exports
+- Family-aware Telegram bot and Email/Telegram reports automatically include shared family accounts, budgets, savings goals, and totals for family members
 
 ### Accounts, Categories & Transactions
 - Multi-currency accounts (`UAH`, `USD`, `EUR`, etc.) with automatic balance recalculation, credit limits, and archive support
+- **Quick modal transaction creation** (`+ Add`) from the Dashboard, Transactions page, and mobile FAB — with an `Expense | Income | Transfer` segmented toggle, autofocused numeric keypad amount input, currency suffix, automatic preselection of your last-used account, and type-filtered categories
 - Income, expense, and same-currency or **cross-currency transfers** (separate debit and credited amounts)
 - Timeline transaction feed with search (notes, accounts, localized categories), filters (type, account, category, uncategorized, date range), and **filtered Excel-compatible CSV export**
 - 37 localized default categories plus **custom auto-categorization rules** (keywords, MCC codes, priority order, and retroactive application)
@@ -52,9 +47,10 @@ PurrBudget is a personal finance and budget tracker built with Laravel and Filam
 - Hourly scheduled synchronization with Telegram failure alerts
 
 ### Telegram Bot & Scheduled Reports
-- Quick mobile transaction logging directly in Telegram (e.g. `150 coffee`, `-120.50 groceries`, `+5000 freelance`) with automatic category rule matching and instant budget threshold alerts
-- Bot commands: `/balance`, `/budgets`, `/report`, `/help`
-- Scheduled weekly (Mondays) and monthly (1st of month) financial summary reports via Email and Telegram
+- Quick mobile transaction logging directly in Telegram (e.g. `150 coffee`, `-120.50 groceries`, `+5000 freelance`) with automatic category rule matching, instant budget threshold alerts, and an inline **`↩️ Undo`** button
+- Persistent bottom reply keyboard (`💰 Balance`, `📊 Budgets`, `🎯 Goals`, `📈 Report`, `❓ Help`), inline report period switcher (`Today` / `7 days` / `Month`), and localized `/` menu commands (`uk` / `en`)
+- Bot commands: `/balance`, `/budgets`, `/goals`, `/report`, `/help` — including shared family accounts, budgets, goals, and summaries when in a family
+- Independent **periodic reports** (`Disabled` / `Weekly` / `Monthly`) and **daily reports** via Email and Telegram, each with its own configurable send time in the user's timezone
 
 ## Tech Stack
 
@@ -135,11 +131,11 @@ TELEGRAM_BOT_USERNAME=your_bot_username
 TELEGRAM_WEBHOOK_SECRET=your-random-secret
 ```
 
-- **Production (public HTTPS URL):** register the webhook with Telegram:
+- **Production (public HTTPS URL):** register the webhook and bot menu commands with Telegram:
   ```bash
   php artisan telegram:set-webhook
   ```
-- **Local development (`.test`, `.local`, `localhost`):** Telegram sign-in polls automatically on `/login`. To use all bot commands (`150 coffee`, `/balance`, `/budgets`, `/report`, profile linking) locally without a tunnel, run:
+- **Local development (`.test`, `.local`, `localhost`):** Telegram sign-in polls automatically on `/login`. To use all bot commands and buttons (`150 coffee`, `/balance`, `/budgets`, `/goals`, `/report`, profile linking) locally without a tunnel, run:
   ```bash
   php artisan telegram:poll
   ```
