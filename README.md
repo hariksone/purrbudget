@@ -42,6 +42,7 @@ PurrBudget is a personal and family finance tracker built with Laravel and Filam
 
 ### Monobank Integration
 - 2-step Monobank card and jar import wizards with encrypted token storage
+- **Real-time Monobank webhooks** (`/webhooks/monobank/{token}`) for instant card transactions, jar balance updates, internal transfer pairing, and budget threshold alerts
 - Automatic pairing of internal transfers between your own connected Monobank cards
 - Re-syncs preserve your edited transaction categories, notes, and custom account names
 - Every-5-minute scheduled synchronization with per-token rate-limit protection and Telegram failure alerts
@@ -114,12 +115,15 @@ php artisan schedule:work
 
 When adding an account or savings goal, use the Monobank import wizard and provide your personal API token from `https://api.monobank.ua/`. Tokens are stored encrypted and excluded from serialization.
 
-Manual sync commands:
+Manual sync and webhook registration commands:
 
 ```bash
+php artisan monobank:set-webhooks
 php artisan monobank:dispatch-syncs
 php artisan currency:sync-rates
 ```
+
+When `APP_URL` is a public HTTPS domain, PurrBudget automatically registers a per-user Monobank webhook whenever a card or jar is imported. Run `php artisan monobank:set-webhooks` once in production to enable real-time webhooks for previously connected tokens.
 
 ### Telegram Bot & Sign-In
 

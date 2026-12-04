@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\DataExportController;
 use App\Http\Controllers\FamilyInvitationController;
+use App\Http\Controllers\MonobankWebhookController;
 use App\Http\Controllers\TelegramAuthController;
 use App\Http\Controllers\TelegramWebhookController;
 use Illuminate\Support\Facades\Route;
@@ -23,3 +24,6 @@ Route::get('/auth/telegram/status', [TelegramAuthController::class, 'status'])
 
 Route::post('/webhooks/telegram', [TelegramWebhookController::class, 'handle'])
     ->name('webhooks.telegram');
+
+Route::match(['get', 'post'], '/webhooks/monobank/{token}', [MonobankWebhookController::class, 'handle'])
+    ->name('webhooks.monobank');

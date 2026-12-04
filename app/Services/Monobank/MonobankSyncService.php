@@ -5,8 +5,10 @@ namespace App\Services\Monobank;
 use App\Models\Account;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
+use App\Models\User;
 use App\Services\Categories\CategoryRuleMatcher;
 use App\Services\Categories\UserCategoryService;
+use App\Services\Reports\NotificationDispatchService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
@@ -14,6 +16,7 @@ use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Number;
 use RuntimeException;
+use Throwable;
 
 class MonobankSyncService
 {
@@ -23,6 +26,7 @@ class MonobankSyncService
         private readonly MonobankClient $monobankClient,
         private readonly UserCategoryService $userCategoryService,
         private readonly CategoryRuleMatcher $categoryRuleMatcher,
+        private readonly NotificationDispatchService $notificationDispatchService,
     ) {}
 
     /**
@@ -71,6 +75,7 @@ class MonobankSyncService
         ]);
 
         $this->applyJarSnapshot($goal, $jar, $token);
+        $this->tryRegisterWebhook($userId, $token);
 
         return $goal->fresh();
     }
@@ -135,11 +140,125 @@ class MonobankSyncService
         ])->save();
 
         $importedCount = $this->syncAccount($account, null, $userId, $monobankAccount);
+        $this->tryRegisterWebhook($userId, $token);
 
         return [
             'account' => $account->fresh(),
             'imported_count' => $importedCount,
         ];
+    }
+
+    public function webhookUrlForUser(User $user, ?string $baseUrl = null): ?string
+    {
+        $resolvedBaseUrl = rtrim(trim((string) ($baseUrl ?: config('app.url'))), '/');
+        $parsed = parse_url($resolvedBaseUrl);
+
+        if (! is_array($parsed)) {
+            return null;
+        }
+
+        $scheme = strtolower((string) ($parsed['scheme'] ?? ''));
+        $host = strtolower((string) ($parsed['host'] ?? ''));
+
+        if ($scheme !== 'https' || $host === '') {
+            return null;
+        }
+
+        if (
+            $baseUrl === null
+            && ($host === 'localhost' || $host === '127.0.0.1' || str_ends_with($host, '.test') || str_ends_with($host, '.local'))
+        ) {
+            return null;
+        }
+
+        $webhookToken = $user->ensureMonobankWebhookToken();
+
+        return "{$resolvedBaseUrl}/webhooks/monobank/{$webhookToken}";
+    }
+
+    public function registerWebhookForUser(User $user, string $token, ?string $baseUrl = null): ?string
+    {
+        $webhookUrl = $this->webhookUrlForUser($user, $baseUrl);
+
+        if ($webhookUrl === null) {
+            return null;
+        }
+
+        $this->monobankClient->setWebhook($token, $webhookUrl);
+
+        return $webhookUrl;
+    }
+
+    /**
+     * @param  array<string, mixed>  $payload
+     */
+    public function handleWebhook(User $user, array $payload): bool
+    {
+        if (($payload['type'] ?? null) !== 'StatementItem') {
+            return false;
+        }
+
+        $data = $payload['data'] ?? null;
+
+        if (! is_array($data)) {
+            return false;
+        }
+
+        $externalAccountId = trim((string) ($data['account'] ?? ''));
+        $statementItem = $data['statementItem'] ?? null;
+
+        if ($externalAccountId === '' || ! is_array($statementItem) || ! isset($statementItem['id'], $statementItem['time'], $statementItem['amount'])) {
+            return false;
+        }
+
+        $account = Account::query()
+            ->where('user_id', $user->getKey())
+            ->where('sync_source', 'monobank')
+            ->where('external_account_id', $externalAccountId)
+            ->first();
+
+        if ($account instanceof Account) {
+            $result = $this->processStatements($account, (int) $user->getKey(), [$statementItem]);
+
+            $accountAttributes = [
+                'last_synced_at' => now(),
+                'sync_failed_at' => null,
+            ];
+
+            if (isset($statementItem['balance']) && is_numeric($statementItem['balance'])) {
+                $apiBalance = round(((int) $statementItem['balance']) / 100, 2);
+                $accountAttributes['balance'] = round($apiBalance - (float) $account->credit_limit, 2);
+            }
+
+            $account->forceFill($accountAttributes)->save();
+
+            foreach ($result['created_transactions'] as $createdTransaction) {
+                $this->notificationDispatchService->notifyBudgetAlertForTransaction($createdTransaction);
+            }
+
+            return true;
+        }
+
+        $jarGoal = SavingsGoal::query()
+            ->where('user_id', $user->getKey())
+            ->where('external_source', 'monobank_jar')
+            ->where('external_id', $externalAccountId)
+            ->first();
+
+        if ($jarGoal instanceof SavingsGoal && isset($statementItem['balance']) && is_numeric($statementItem['balance'])) {
+            $currentAmount = round(((int) $statementItem['balance']) / 100, 2);
+            $targetAmount = (float) $jarGoal->target_amount;
+
+            $jarGoal->forceFill([
+                'current_amount' => $currentAmount,
+                'is_completed' => $targetAmount > 0 && $currentAmount >= $targetAmount,
+                'last_synced_at' => now(),
+            ])->save();
+
+            return true;
+        }
+
+        return false;
     }
 
     public function syncAccount(Account $account, ?Carbon $importFrom = null, ?int $userId = null, ?array $monobankAccount = null): int
@@ -173,166 +292,197 @@ class MonobankSyncService
                 now()->timestamp,
             );
 
-            $categoriesByKey = $this->userCategoryService->systemCategoriesByKey($userId);
-            $categoryRules = $this->categoryRuleMatcher->activeRulesForUser($userId);
-
-            $otherMonobankAccountIds = Account::query()
-                ->where('user_id', $userId)
-                ->where('sync_source', 'monobank')
-                ->where('currency', $account->currency)
-                ->whereKeyNot($account->getKey())
-                ->pluck('id')
-                ->all();
-
-            $validStatements = collect($statements)
-                ->filter(fn (mixed $item): bool => is_array($item) && isset($item['id'], $item['time'], $item['amount']))
-                ->values();
-
-            $statementIds = $validStatements
-                ->map(fn (array $item): string => (string) $item['id'])
-                ->unique()
-                ->values()
-                ->all();
-
-            /** @var array<string, Transaction> $existingByExternalId */
-            $existingByExternalId = [];
-
-            if ($statementIds !== []) {
-                Transaction::query()
-                    ->where('user_id', $userId)
-                    ->where('external_source', 'monobank')
-                    ->where(function (Builder $query) use ($statementIds): void {
-                        $query->whereIn('external_id', $statementIds)
-                            ->orWhereIn('paired_external_id', $statementIds);
-                    })
-                    ->get()
-                    ->each(function (Transaction $transaction) use (&$existingByExternalId): void {
-                        if (filled($transaction->external_id)) {
-                            $existingByExternalId[(string) $transaction->external_id] = $transaction;
-                        }
-
-                        if (filled($transaction->paired_external_id)) {
-                            $existingByExternalId[(string) $transaction->paired_external_id] = $transaction;
-                        }
-                    });
-            }
-
-            $importedCount = 0;
-
-            foreach ($validStatements as $statementItem) {
-                $externalId = (string) $statementItem['id'];
-                $amountMinor = (int) $statementItem['amount'];
-                $type = $amountMinor >= 0 ? 'income' : 'expense';
-                $amount = round(abs($amountMinor) / 100, 2);
-                $happenedAt = Carbon::createFromTimestamp((int) $statementItem['time']);
-
-                $existingTransaction = $existingByExternalId[$externalId] ?? null;
-
-                if ($existingTransaction instanceof Transaction) {
-                    if ($existingTransaction->type === 'transfer') {
-                        if ($existingTransaction->external_id === $externalId) {
-                            $existingTransaction->fill([
-                                'amount' => $amount,
-                                'happened_at' => $happenedAt,
-                                'external_payload' => $statementItem,
-                            ])->save();
-                        }
-
-                        continue;
-                    }
-
-                    $bankAttributes = [
-                        'account_id' => $account->getKey(),
-                        'type' => $type,
-                        'amount' => $amount,
-                        'happened_at' => $happenedAt,
-                        'external_payload' => $statementItem,
-                    ];
-
-                    if ($existingTransaction->category_id === null) {
-                        $category = $this->userCategoryService->matchMonobankCategory(
-                            $userId,
-                            $statementItem,
-                            $categoriesByKey,
-                            $categoryRules,
-                        );
-                        $bankAttributes['category_id'] = $category?->getKey();
-                    }
-
-                    $existingTransaction->fill($bankAttributes)->save();
-
-                    continue;
-                }
-
-                if ($otherMonobankAccountIds !== [] && $amount > 0) {
-                    $transferCandidate = $this->findMatchingTransferCandidate(
-                        $userId,
-                        $otherMonobankAccountIds,
-                        $type,
-                        $amount,
-                        $happenedAt,
-                    );
-
-                    if ($transferCandidate instanceof Transaction) {
-                        $this->pairInternalTransfer(
-                            $transferCandidate,
-                            $account,
-                            $type,
-                            $externalId,
-                            $happenedAt,
-                            $statementItem,
-                        );
-
-                        $existingByExternalId[(string) $transferCandidate->external_id] = $transferCandidate;
-                        $existingByExternalId[(string) $transferCandidate->paired_external_id] = $transferCandidate;
-
-                        continue;
-                    }
-                }
-
-                $category = $this->userCategoryService->matchMonobankCategory(
-                    $userId,
-                    $statementItem,
-                    $categoriesByKey,
-                    $categoryRules,
-                );
-
-                $transaction = Transaction::query()->create([
-                    'user_id' => $userId,
-                    'account_id' => $account->getKey(),
-                    'category_id' => $category?->getKey(),
-                    'created_by' => $userId,
-                    'type' => $type,
-                    'external_source' => 'monobank',
-                    'external_id' => $externalId,
-                    'amount' => $amount,
-                    'note' => trim(
-                        implode(' | ', array_filter([
-                            $statementItem['description'] ?? null,
-                            $statementItem['comment'] ?? null,
-                            $statementItem['counterName'] ?? null,
-                        ])),
-                    ),
-                    'happened_at' => $happenedAt,
-                    'external_payload' => $statementItem,
-                ]);
-
-                $existingByExternalId[$externalId] = $transaction;
-                $importedCount++;
-            }
+            $result = $this->processStatements($account, $userId, $statements);
 
             $account->forceFill([
                 'last_synced_at' => now(),
                 'sync_failed_at' => null,
             ])->save();
 
-            return $importedCount;
+            return $result['imported_count'];
         } catch (ConnectionException|RequestException $exception) {
             $account->forceFill([
                 'sync_failed_at' => now(),
             ])->save();
 
             throw $exception;
+        }
+    }
+
+    /**
+     * @param  iterable<int, mixed>  $statements
+     * @return array{imported_count: int, created_transactions: list<Transaction>}
+     */
+    private function processStatements(Account $account, int $userId, iterable $statements): array
+    {
+        $categoriesByKey = $this->userCategoryService->systemCategoriesByKey($userId);
+        $categoryRules = $this->categoryRuleMatcher->activeRulesForUser($userId);
+
+        $otherMonobankAccountIds = Account::query()
+            ->where('user_id', $userId)
+            ->where('sync_source', 'monobank')
+            ->where('currency', $account->currency)
+            ->whereKeyNot($account->getKey())
+            ->pluck('id')
+            ->all();
+
+        $validStatements = collect($statements)
+            ->filter(fn (mixed $item): bool => is_array($item) && isset($item['id'], $item['time'], $item['amount']))
+            ->values();
+
+        $statementIds = $validStatements
+            ->map(fn (array $item): string => (string) $item['id'])
+            ->unique()
+            ->values()
+            ->all();
+
+        /** @var array<string, Transaction> $existingByExternalId */
+        $existingByExternalId = [];
+
+        if ($statementIds !== []) {
+            Transaction::query()
+                ->where('user_id', $userId)
+                ->where('external_source', 'monobank')
+                ->where(function (Builder $query) use ($statementIds): void {
+                    $query->whereIn('external_id', $statementIds)
+                        ->orWhereIn('paired_external_id', $statementIds);
+                })
+                ->get()
+                ->each(function (Transaction $transaction) use (&$existingByExternalId): void {
+                    if (filled($transaction->external_id)) {
+                        $existingByExternalId[(string) $transaction->external_id] = $transaction;
+                    }
+
+                    if (filled($transaction->paired_external_id)) {
+                        $existingByExternalId[(string) $transaction->paired_external_id] = $transaction;
+                    }
+                });
+        }
+
+        $importedCount = 0;
+        $createdTransactions = [];
+
+        foreach ($validStatements as $statementItem) {
+            $externalId = (string) $statementItem['id'];
+            $amountMinor = (int) $statementItem['amount'];
+            $type = $amountMinor >= 0 ? 'income' : 'expense';
+            $amount = round(abs($amountMinor) / 100, 2);
+            $happenedAt = Carbon::createFromTimestamp((int) $statementItem['time']);
+
+            $existingTransaction = $existingByExternalId[$externalId] ?? null;
+
+            if ($existingTransaction instanceof Transaction) {
+                if ($existingTransaction->type === 'transfer') {
+                    if ($existingTransaction->external_id === $externalId) {
+                        $existingTransaction->fill([
+                            'amount' => $amount,
+                            'happened_at' => $happenedAt,
+                            'external_payload' => $statementItem,
+                        ])->save();
+                    }
+
+                    continue;
+                }
+
+                $bankAttributes = [
+                    'account_id' => $account->getKey(),
+                    'type' => $type,
+                    'amount' => $amount,
+                    'happened_at' => $happenedAt,
+                    'external_payload' => $statementItem,
+                ];
+
+                if ($existingTransaction->category_id === null) {
+                    $category = $this->userCategoryService->matchMonobankCategory(
+                        $userId,
+                        $statementItem,
+                        $categoriesByKey,
+                        $categoryRules,
+                    );
+                    $bankAttributes['category_id'] = $category?->getKey();
+                }
+
+                $existingTransaction->fill($bankAttributes)->save();
+
+                continue;
+            }
+
+            if ($otherMonobankAccountIds !== [] && $amount > 0) {
+                $transferCandidate = $this->findMatchingTransferCandidate(
+                    $userId,
+                    $otherMonobankAccountIds,
+                    $type,
+                    $amount,
+                    $happenedAt,
+                );
+
+                if ($transferCandidate instanceof Transaction) {
+                    $this->pairInternalTransfer(
+                        $transferCandidate,
+                        $account,
+                        $type,
+                        $externalId,
+                        $happenedAt,
+                        $statementItem,
+                    );
+
+                    $existingByExternalId[(string) $transferCandidate->external_id] = $transferCandidate;
+                    $existingByExternalId[(string) $transferCandidate->paired_external_id] = $transferCandidate;
+
+                    continue;
+                }
+            }
+
+            $category = $this->userCategoryService->matchMonobankCategory(
+                $userId,
+                $statementItem,
+                $categoriesByKey,
+                $categoryRules,
+            );
+
+            $transaction = Transaction::query()->create([
+                'user_id' => $userId,
+                'account_id' => $account->getKey(),
+                'category_id' => $category?->getKey(),
+                'created_by' => $userId,
+                'type' => $type,
+                'external_source' => 'monobank',
+                'external_id' => $externalId,
+                'amount' => $amount,
+                'note' => trim(
+                    implode(' | ', array_filter([
+                        $statementItem['description'] ?? null,
+                        $statementItem['comment'] ?? null,
+                        $statementItem['counterName'] ?? null,
+                    ])),
+                ),
+                'happened_at' => $happenedAt,
+                'external_payload' => $statementItem,
+            ]);
+
+            $existingByExternalId[$externalId] = $transaction;
+            $createdTransactions[] = $transaction;
+            $importedCount++;
+        }
+
+        return [
+            'imported_count' => $importedCount,
+            'created_transactions' => $createdTransactions,
+        ];
+    }
+
+    private function tryRegisterWebhook(int $userId, string $token): void
+    {
+        $user = User::query()->find($userId);
+
+        if (! $user instanceof User) {
+            return;
+        }
+
+        try {
+            $this->registerWebhookForUser($user, $token);
+        } catch (Throwable $exception) {
+            report($exception);
         }
     }
 

@@ -17,6 +17,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Str;
 use Laravel\Passkeys\Contracts\PasskeyUser;
 use Laravel\Passkeys\PasskeyAuthenticatable;
 
@@ -45,7 +46,7 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
     'last_report_sent_at',
     'last_daily_report_sent_at',
 ])]
-#[Hidden(['password', 'remember_token'])]
+#[Hidden(['password', 'remember_token', 'monobank_webhook_token'])]
 class User extends Authenticatable implements FilamentUser, HasLocalePreference, PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
@@ -196,6 +197,21 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
     public function hasTelegramLinked(): bool
     {
         return filled($this->telegram_id) && filled($this->telegram_chat_id);
+    }
+
+    public function ensureMonobankWebhookToken(): string
+    {
+        if (filled($this->monobank_webhook_token)) {
+            return (string) $this->monobank_webhook_token;
+        }
+
+        $token = Str::random(48);
+
+        $this->forceFill([
+            'monobank_webhook_token' => $token,
+        ])->saveQuietly();
+
+        return $token;
     }
 
     public function hasDeliverableEmail(): bool

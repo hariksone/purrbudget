@@ -38,6 +38,19 @@ class MonobankClient
     }
 
     /**
+     * @return array<string, mixed>
+     */
+    public function setWebhook(string $token, string $webHookUrl): array
+    {
+        return $this->request($token)
+            ->post('/personal/webhook', [
+                'webHookUrl' => $webHookUrl,
+            ])
+            ->throw()
+            ->json() ?? [];
+    }
+
+    /**
      * @return array<int, array<string, mixed>>
      */
     public function currencyRates(): array

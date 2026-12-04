@@ -210,6 +210,29 @@ class NotificationDispatchService
         });
     }
 
+    public function notifyBudgetAlertForTransaction(Transaction $transaction): void
+    {
+        $user = $transaction->user;
+
+        if (! $user instanceof User || ! $user->hasTelegramLinked() || ! $this->telegramClient->isConfigured()) {
+            return;
+        }
+
+        $alert = $this->budgetAlertForTransaction($transaction);
+
+        if ($alert === null) {
+            return;
+        }
+
+        $dedupeKey = "monobank:budget-alert:tx:{$transaction->getKey()}";
+
+        if (! Cache::add($dedupeKey, true, now()->addDay())) {
+            return;
+        }
+
+        $this->telegramClient->sendMessage((string) $user->telegram_chat_id, e($alert));
+    }
+
     /**
      * @return array{0: Carbon, 1: Carbon}
      */
