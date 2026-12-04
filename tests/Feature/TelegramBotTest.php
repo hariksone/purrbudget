@@ -200,3 +200,59 @@ test('telegram poll command fetches updates once and advances poll offset', func
     expect((float) $account->fresh()->balance)->toBe(425.0)
         ->and(cache('telegram:poll_offset'))->toBe(9002);
 });
+
+test('telegram bot responds in the language configured in user profile settings', function () {
+    config([
+        'services.telegram.bot_token' => 'bot-token',
+        'services.telegram.webhook_secret' => 'valid-secret',
+    ]);
+
+    Http::fake([
+        'https://api.telegram.org/*' => Http::response(['ok' => true]),
+    ]);
+
+    $ukUser = User::factory()->create([
+        'locale' => 'uk',
+        'telegram_id' => '707001',
+        'telegram_chat_id' => '707001',
+    ]);
+    $enUser = User::factory()->create([
+        'locale' => 'en',
+        'telegram_id' => '707002',
+        'telegram_chat_id' => '707002',
+    ]);
+
+    // Force app locale to English and confirm Ukrainian user gets Ukrainian bot messages
+    app()->setLocale('en');
+
+    $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'valid-secret')
+        ->postJson(route('webhooks.telegram'), [
+            'message' => [
+                'chat' => ['id' => 707001],
+                'from' => ['id' => 707001],
+                'text' => '/help',
+            ],
+        ])
+        ->assertOk();
+
+    // Force app locale to Ukrainian and confirm English user gets English bot messages
+    app()->setLocale('uk');
+
+    $this->withHeader('X-Telegram-Bot-Api-Secret-Token', 'valid-secret')
+        ->postJson(route('webhooks.telegram'), [
+            'message' => [
+                'chat' => ['id' => 707002],
+                'from' => ['id' => 707002],
+                'text' => '/help',
+            ],
+        ])
+        ->assertOk();
+
+    Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '707001'
+        && str_contains((string) $request['text'], 'PurrBudget Telegram-бот')
+        && str_contains((string) $request['text'], '150 кава'));
+
+    Http::assertSent(fn (HttpRequest $request): bool => $request['chat_id'] === '707002'
+        && str_contains((string) $request['text'], 'PurrBudget Telegram Bot')
+        && str_contains((string) $request['text'], '150 coffee'));
+});

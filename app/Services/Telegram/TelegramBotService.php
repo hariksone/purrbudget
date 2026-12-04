@@ -13,9 +13,12 @@ use App\Services\Reports\NotificationDispatchService;
 use App\Support\MoneyFormatter;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Traits\Localizable;
 
 class TelegramBotService
 {
+    use Localizable;
+
     public function __construct(
         private readonly TelegramClient $telegramClient,
         private readonly TelegramAuthService $telegramAuthService,
@@ -113,7 +116,9 @@ class TelegramBotService
             ->first();
 
         if (! $user instanceof User) {
-            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.not_linked')));
+            $this->withLocale($this->resolveGuestLocale($from), function () use ($chatId): void {
+                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.not_linked')));
+            });
 
             return;
         }
@@ -124,13 +129,15 @@ class TelegramBotService
 
         $command = mb_strtolower(strtok($text, ' ') ?: '', 'UTF-8');
 
-        match ($command) {
-            '/help' => $this->telegramClient->sendMessage($chatId, $this->helpMessage()),
-            '/balance' => $this->handleBalanceCommand($user, $chatId),
-            '/budgets' => $this->handleBudgetsCommand($user, $chatId),
-            '/report' => $this->handleReportCommand($user, $chatId),
-            default => $this->handleQuickTransaction($user, $chatId, $text),
-        };
+        $this->withLocale($user->preferredLocale(), function () use ($command, $user, $chatId, $text): void {
+            match ($command) {
+                '/help' => $this->telegramClient->sendMessage($chatId, $this->helpMessage()),
+                '/balance' => $this->handleBalanceCommand($user, $chatId),
+                '/budgets' => $this->handleBudgetsCommand($user, $chatId),
+                '/report' => $this->handleReportCommand($user, $chatId),
+                default => $this->handleQuickTransaction($user, $chatId, $text),
+            };
+        });
     }
 
     /**
@@ -162,10 +169,16 @@ class TelegramBotService
      */
     private function handleContactMessage(string $chatId, string $fromId, array $from, array $contact): void
     {
+        $guestLocale = $this->resolveGuestLocale(
+            $from,
+            $this->telegramAuthService->pendingPhoneRegistrationLocale($fromId),
+        );
         $contactUserId = isset($contact['user_id']) ? (string) $contact['user_id'] : null;
 
         if ($contactUserId !== $fromId) {
-            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.share_own_phone_only')));
+            $this->withLocale($guestLocale, function () use ($chatId): void {
+                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.share_own_phone_only')));
+            });
 
             return;
         }
@@ -175,7 +188,9 @@ class TelegramBotService
         );
 
         if ($phone === null) {
-            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.share_own_phone_only')));
+            $this->withLocale($guestLocale, function () use ($chatId): void {
+                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.share_own_phone_only')));
+            });
 
             return;
         }
@@ -183,14 +198,21 @@ class TelegramBotService
         $pending = $this->telegramAuthService->pullPendingPhoneRegistration($fromId);
 
         if (! is_array($pending) || blank($pending['token'] ?? null)) {
-            $this->telegramClient->sendMessage(
-                $chatId,
-                e(__('budget.telegram.login_link_expired')),
-                replyMarkup: ['remove_keyboard' => true],
-            );
+            $this->withLocale($guestLocale, function () use ($chatId): void {
+                $this->telegramClient->sendMessage(
+                    $chatId,
+                    e(__('budget.telegram.login_link_expired')),
+                    replyMarkup: ['remove_keyboard' => true],
+                );
+            });
 
             return;
         }
+
+        $pendingLocale = $this->resolveGuestLocale(
+            $from,
+            isset($pending['locale']) ? (string) $pending['locale'] : null,
+        );
 
         $user = $this->telegramAuthService->approveLoginToken((string) $pending['token'], [
             'id' => $fromId,
@@ -199,23 +221,28 @@ class TelegramBotService
             'first_name' => $contact['first_name'] ?? ($from['first_name'] ?? ($pending['first_name'] ?? null)),
             'last_name' => $contact['last_name'] ?? ($from['last_name'] ?? ($pending['last_name'] ?? null)),
             'phone' => $phone,
+            'locale' => $pendingLocale,
         ]);
 
         if (! $user instanceof User) {
-            $this->telegramClient->sendMessage(
-                $chatId,
-                e(__('budget.telegram.login_link_expired')),
-                replyMarkup: ['remove_keyboard' => true],
-            );
+            $this->withLocale($pendingLocale, function () use ($chatId): void {
+                $this->telegramClient->sendMessage(
+                    $chatId,
+                    e(__('budget.telegram.login_link_expired')),
+                    replyMarkup: ['remove_keyboard' => true],
+                );
+            });
 
             return;
         }
 
-        $this->telegramClient->sendMessage(
-            $chatId,
-            '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name]))."\n\n".$this->helpMessage(),
-            replyMarkup: ['remove_keyboard' => true],
-        );
+        $this->withLocale($user->preferredLocale(), function () use ($chatId, $user): void {
+            $this->telegramClient->sendMessage(
+                $chatId,
+                '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name]))."\n\n".$this->helpMessage(),
+                replyMarkup: ['remove_keyboard' => true],
+            );
+        });
     }
 
     /**
@@ -229,9 +256,13 @@ class TelegramBotService
 
         if (str_starts_with($argument, 'login_')) {
             $token = substr($argument, 6);
+            $challengeLocale = $this->telegramAuthService->loginChallengeLocale($token);
+            $guestLocale = $this->resolveGuestLocale($from, $challengeLocale);
 
             if (! $this->telegramAuthService->hasPendingLoginChallenge($token)) {
-                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.login_link_expired')));
+                $this->withLocale($guestLocale, function () use ($chatId): void {
+                    $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.login_link_expired')));
+                });
 
                 return;
             }
@@ -245,24 +276,27 @@ class TelegramBotService
                     'username' => $username,
                     'first_name' => $from['first_name'] ?? null,
                     'last_name' => $from['last_name'] ?? null,
+                    'locale' => $guestLocale,
                 ]);
 
-                $this->telegramClient->sendMessage(
-                    $chatId,
-                    e(__('budget.telegram.request_phone_prompt')),
-                    replyMarkup: [
-                        'keyboard' => [
-                            [
+                $this->withLocale($guestLocale, function () use ($chatId): void {
+                    $this->telegramClient->sendMessage(
+                        $chatId,
+                        e(__('budget.telegram.request_phone_prompt')),
+                        replyMarkup: [
+                            'keyboard' => [
                                 [
-                                    'text' => __('budget.telegram.share_phone_button'),
-                                    'request_contact' => true,
+                                    [
+                                        'text' => __('budget.telegram.share_phone_button'),
+                                        'request_contact' => true,
+                                    ],
                                 ],
                             ],
+                            'resize_keyboard' => true,
+                            'one_time_keyboard' => true,
                         ],
-                        'resize_keyboard' => true,
-                        'one_time_keyboard' => true,
-                    ],
-                );
+                    );
+                });
 
                 return;
             }
@@ -276,15 +310,19 @@ class TelegramBotService
             ]);
 
             if (! $user instanceof User) {
-                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.login_link_expired')));
+                $this->withLocale($existingUser->preferredLocale(), function () use ($chatId): void {
+                    $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.login_link_expired')));
+                });
 
                 return;
             }
 
-            $this->telegramClient->sendMessage(
-                $chatId,
-                '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name])),
-            );
+            $this->withLocale($user->preferredLocale(), function () use ($chatId, $user): void {
+                $this->telegramClient->sendMessage(
+                    $chatId,
+                    '✅ '.e(__('budget.telegram.bot_login_confirmed', ['name' => $user->name])),
+                );
+            });
 
             return;
         }
@@ -294,7 +332,9 @@ class TelegramBotService
             $user = $this->telegramAuthService->consumeDeepLinkToken($token);
 
             if (! $user instanceof User) {
-                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.link_expired')));
+                $this->withLocale($this->resolveGuestLocale($from), function () use ($chatId): void {
+                    $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.link_expired')));
+                });
 
                 return;
             }
@@ -305,16 +345,18 @@ class TelegramBotService
                 'chat_id' => $chatId,
             ]);
 
-            if (! $linked) {
-                $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.already_linked_body')));
+            $this->withLocale($user->preferredLocale(), function () use ($linked, $chatId, $user): void {
+                if (! $linked) {
+                    $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.already_linked_body')));
 
-                return;
-            }
+                    return;
+                }
 
-            $this->telegramClient->sendMessage(
-                $chatId,
-                '✅ '.e(__('budget.telegram.bot_linked_welcome', ['name' => $user->name]))."\n\n".$this->helpMessage(),
-            );
+                $this->telegramClient->sendMessage(
+                    $chatId,
+                    '✅ '.e(__('budget.telegram.bot_linked_welcome', ['name' => $user->name]))."\n\n".$this->helpMessage(),
+                );
+            });
 
             return;
         }
@@ -329,12 +371,16 @@ class TelegramBotService
                 $user->forceFill(['telegram_chat_id' => $chatId])->saveQuietly();
             }
 
-            $this->telegramClient->sendMessage($chatId, $this->helpMessage());
+            $this->withLocale($user->preferredLocale(), function () use ($chatId): void {
+                $this->telegramClient->sendMessage($chatId, $this->helpMessage());
+            });
 
             return;
         }
 
-        $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.not_linked')));
+        $this->withLocale($this->resolveGuestLocale($from), function () use ($chatId): void {
+            $this->telegramClient->sendMessage($chatId, e(__('budget.telegram.not_linked')));
+        });
     }
 
     private function handleBalanceCommand(User $user, string $chatId): void
@@ -503,13 +549,24 @@ class TelegramBotService
             '<b>'.e(__('budget.telegram.help_title')).'</b>',
             '',
             e(__('budget.telegram.help_quick_add')),
-            '• <code>150 кава</code> — '.e(__('budget.transaction_types.expense')),
-            '• <code>+5000 фріланс</code> — '.e(__('budget.transaction_types.income')),
+            '• <code>'.e(__('budget.telegram.help_example_expense')).'</code> — '.e(__('budget.transaction_types.expense')),
+            '• <code>'.e(__('budget.telegram.help_example_income')).'</code> — '.e(__('budget.transaction_types.income')),
             '',
             e(__('budget.telegram.help_commands')),
             '• /balance — '.e(__('budget.accounts.plural')),
             '• /budgets — '.e(__('budget.budgets.plural')),
             '• /report — '.e(__('budget.reports.short_label')),
         ]);
+    }
+
+    /**
+     * @param  array<string, mixed>  $from
+     */
+    private function resolveGuestLocale(array $from, ?string $preferredLocale = null): string
+    {
+        return User::normalizeLocale($preferredLocale)
+            ?? User::normalizeLocale(isset($from['language_code']) ? (string) $from['language_code'] : null)
+            ?? User::normalizeLocale((string) config('app.locale', 'uk'))
+            ?? 'uk';
     }
 }

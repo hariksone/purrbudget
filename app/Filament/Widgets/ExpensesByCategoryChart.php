@@ -15,9 +15,12 @@ class ExpensesByCategoryChart extends ChartWidget
 
     protected static ?int $sort = 5;
 
-    protected ?string $maxHeight = '320px';
+    protected ?string $maxHeight = '300px';
 
-    protected int|string|array $columnSpan = 'full';
+    protected int|string|array $columnSpan = [
+        'default' => 'full',
+        'lg' => 1,
+    ];
 
     protected function getFilters(): ?array
     {
@@ -154,6 +157,9 @@ class ExpensesByCategoryChart extends ChartWidget
                     'label' => __('budget.transaction_types.expense')." ({$targetCurrency})",
                     'data' => $topCategories->pluck('total')->all(),
                     'backgroundColor' => $topCategories->pluck('color')->all(),
+                    'borderRadius' => 8,
+                    'borderSkipped' => false,
+                    'maxBarThickness' => 22,
                 ],
             ],
             'labels' => $topCategories->pluck('label')->all(),
@@ -184,9 +190,22 @@ class ExpensesByCategoryChart extends ChartWidget
     protected function getOptions(): array
     {
         return [
+            'indexAxis' => 'y',
             'plugins' => [
                 'legend' => [
-                    'position' => 'bottom',
+                    'display' => false,
+                ],
+            ],
+            'scales' => [
+                'x' => [
+                    'grid' => [
+                        'color' => 'rgba(120, 113, 108, 0.12)',
+                    ],
+                ],
+                'y' => [
+                    'grid' => [
+                        'display' => false,
+                    ],
                 ],
             ],
         ];

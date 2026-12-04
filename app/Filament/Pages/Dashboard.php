@@ -2,9 +2,11 @@
 
 namespace App\Filament\Pages;
 
+use App\Filament\Resources\Transactions\TransactionResource;
 use App\Models\Category;
 use App\Services\Family\FamilyAccessService;
 use BackedEnum;
+use Filament\Actions\Action;
 use Filament\Facades\Filament;
 use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\Select;
@@ -88,6 +90,16 @@ class Dashboard extends Page
     protected function getHeaderActions(): array
     {
         return [
+            Action::make('quickExpense')
+                ->label(__('budget.transactions.add_expense'))
+                ->icon('heroicon-m-minus-circle')
+                ->color('danger')
+                ->url(fn (): string => TransactionResource::getUrl('create', ['type' => 'expense'])),
+            Action::make('quickIncome')
+                ->label(__('budget.transactions.add_income'))
+                ->icon('heroicon-m-plus-circle')
+                ->color('success')
+                ->url(fn (): string => TransactionResource::getUrl('create', ['type' => 'income'])),
             FilterAction::make()
                 ->schema([
                     Select::make('scope')

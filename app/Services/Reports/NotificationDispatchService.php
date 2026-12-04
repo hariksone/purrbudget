@@ -13,9 +13,12 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Traits\Localizable;
 
 class NotificationDispatchService
 {
+    use Localizable;
+
     public function __construct(
         private readonly BudgetReportService $budgetReportService,
         private readonly BudgetProgressService $budgetProgressService,
@@ -27,30 +30,32 @@ class NotificationDispatchService
      */
     public function sendReportToUser(User $user, ?Carbon $from = null, ?Carbon $to = null, bool $force = false): array
     {
-        [$periodFrom, $periodTo] = $this->resolveReportPeriod($user, $from, $to);
-        $summary = $this->budgetReportService->buildSummary($user, $periodFrom, $periodTo);
+        return $this->withLocale($user->preferredLocale(), function () use ($user, $from, $to, $force): array {
+            [$periodFrom, $periodTo] = $this->resolveReportPeriod($user, $from, $to);
+            $summary = $this->budgetReportService->buildSummary($user, $periodFrom, $periodTo);
 
-        $emailSent = false;
-        $telegramSent = false;
+            $emailSent = false;
+            $telegramSent = false;
 
-        if (($force || $user->email_reports_enabled) && $user->hasDeliverableEmail()) {
-            Mail::to($user->email)->send(new BudgetSummaryReportMail($user, $summary));
-            $emailSent = true;
-        }
+            if (($force || $user->email_reports_enabled) && $user->hasDeliverableEmail()) {
+                Mail::to($user)->send(new BudgetSummaryReportMail($user, $summary));
+                $emailSent = true;
+            }
 
-        if (($force || $user->telegram_reports_enabled) && $user->hasTelegramLinked() && $this->telegramClient->isConfigured()) {
-            $message = $this->budgetReportService->formatTelegramMessage($summary);
-            $telegramSent = $this->telegramClient->sendMessage((string) $user->telegram_chat_id, $message);
-        }
+            if (($force || $user->telegram_reports_enabled) && $user->hasTelegramLinked() && $this->telegramClient->isConfigured()) {
+                $message = $this->budgetReportService->formatTelegramMessage($summary);
+                $telegramSent = $this->telegramClient->sendMessage((string) $user->telegram_chat_id, $message);
+            }
 
-        if ($emailSent || $telegramSent) {
-            $user->forceFill(['last_report_sent_at' => now()])->saveQuietly();
-        }
+            if ($emailSent || $telegramSent) {
+                $user->forceFill(['last_report_sent_at' => now()])->saveQuietly();
+            }
 
-        return [
-            'email' => $emailSent,
-            'telegram' => $telegramSent,
-        ];
+            return [
+                'email' => $emailSent,
+                'telegram' => $telegramSent,
+            ];
+        });
     }
 
     public function dispatchScheduledReports(?Carbon $now = null): int
@@ -103,16 +108,18 @@ class NotificationDispatchService
             return;
         }
 
-        $lines = [
-            '⚠️ <b>'.e(__('budget.reports.monobank_failure_title')).'</b>',
-            e(__('budget.reports.monobank_failure_body', ['account' => $account->name])),
-        ];
+        $this->withLocale($user->preferredLocale(), function () use ($account, $user, $errorMessage): void {
+            $lines = [
+                '⚠️ <b>'.e(__('budget.reports.monobank_failure_title')).'</b>',
+                e(__('budget.reports.monobank_failure_body', ['account' => $account->name])),
+            ];
 
-        if (filled($errorMessage)) {
-            $lines[] = '<code>'.e(str($errorMessage)->limit(160)->toString()).'</code>';
-        }
+            if (filled($errorMessage)) {
+                $lines[] = '<code>'.e(str($errorMessage)->limit(160)->toString()).'</code>';
+            }
 
-        $this->telegramClient->sendMessage((string) $user->telegram_chat_id, implode("\n", $lines));
+            $this->telegramClient->sendMessage((string) $user->telegram_chat_id, implode("\n", $lines));
+        });
     }
 
     public function budgetAlertForTransaction(Transaction $transaction): ?string
@@ -127,35 +134,37 @@ class NotificationDispatchService
             return null;
         }
 
-        $monthStart = $transaction->happened_at->copy()->startOfMonth();
-        $monthEnd = $transaction->happened_at->copy()->endOfMonth();
+        return $this->withLocale($user->preferredLocale(), function () use ($transaction, $user): ?string {
+            $monthStart = $transaction->happened_at->copy()->startOfMonth();
+            $monthEnd = $transaction->happened_at->copy()->endOfMonth();
 
-        $matchingItem = $this->budgetProgressService
-            ->progressForUser($user, $monthStart, $monthEnd, null, (int) $transaction->category_id)
-            ->first(fn (array $item): bool => strtoupper((string) $item['budget']->currency) === strtoupper((string) ($transaction->account?->currency ?? 'UAH')));
+            $matchingItem = $this->budgetProgressService
+                ->progressForUser($user, $monthStart, $monthEnd, null, (int) $transaction->category_id)
+                ->first(fn (array $item): bool => strtoupper((string) $item['budget']->currency) === strtoupper((string) ($transaction->account?->currency ?? 'UAH')));
 
-        if ($matchingItem === null || ! in_array($matchingItem['status'], ['warning', 'exceeded'], true)) {
-            return null;
-        }
+            if ($matchingItem === null || ! in_array($matchingItem['status'], ['warning', 'exceeded'], true)) {
+                return null;
+            }
 
-        $categoryName = $matchingItem['budget']->category?->display_name ?? __('budget.categories.without_category');
-        $spent = MoneyFormatter::format($matchingItem['spent'], $matchingItem['budget']->currency);
-        $limit = MoneyFormatter::format($matchingItem['limit'], $matchingItem['budget']->currency);
-        $percent = number_format((float) $matchingItem['percentage'], 0);
+            $categoryName = $matchingItem['budget']->category?->display_name ?? __('budget.categories.without_category');
+            $spent = MoneyFormatter::format($matchingItem['spent'], $matchingItem['budget']->currency);
+            $limit = MoneyFormatter::format($matchingItem['limit'], $matchingItem['budget']->currency);
+            $percent = number_format((float) $matchingItem['percentage'], 0);
 
-        return $matchingItem['status'] === 'exceeded'
-            ? '🔴 '.__('budget.telegram.budget_exceeded_alert', [
-                'category' => $categoryName,
-                'spent' => $spent,
-                'limit' => $limit,
-                'percent' => $percent,
-            ])
-            : '🟡 '.__('budget.telegram.budget_warning_alert', [
-                'category' => $categoryName,
-                'spent' => $spent,
-                'limit' => $limit,
-                'percent' => $percent,
-            ]);
+            return $matchingItem['status'] === 'exceeded'
+                ? '🔴 '.__('budget.telegram.budget_exceeded_alert', [
+                    'category' => $categoryName,
+                    'spent' => $spent,
+                    'limit' => $limit,
+                    'percent' => $percent,
+                ])
+                : '🟡 '.__('budget.telegram.budget_warning_alert', [
+                    'category' => $categoryName,
+                    'spent' => $spent,
+                    'limit' => $limit,
+                    'percent' => $percent,
+                ]);
+        });
     }
 
     /**

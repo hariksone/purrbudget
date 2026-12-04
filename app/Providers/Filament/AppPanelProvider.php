@@ -19,6 +19,7 @@ use Filament\Http\Middleware\DispatchServingFilamentEvent;
 use Filament\Panel;
 use Filament\PanelProvider;
 use Filament\Support\Assets\Css;
+use Filament\Support\Colors\Color;
 use Filament\Support\Facades\FilamentAsset;
 use Filament\View\PanelsRenderHook;
 use Illuminate\Cookie\Middleware\AddQueuedCookiesToResponse;
@@ -35,8 +36,14 @@ class AppPanelProvider extends PanelProvider
 {
     public function panel(Panel $panel): Panel
     {
+        $customStylesheetPath = public_path('css/app/custom-stylesheet.css');
+
+        if (is_file($customStylesheetPath)) {
+            FilamentAsset::appVersion((string) filemtime($customStylesheetPath));
+        }
+
         FilamentAsset::register([
-            Css::make('custom-stylesheet', public_path('css/app/custom-stylesheet.css')),
+            Css::make('custom-stylesheet', $customStylesheetPath),
         ]);
 
         return $panel
@@ -52,10 +59,14 @@ class AppPanelProvider extends PanelProvider
             ->profile(EditProfile::class, isSimple: false)
             ->spa()
             ->registration()
-            ->darkMode(false)
+            ->darkMode(true)
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
                 fn (): string => view('filament.components.timeline-density-styles')->render(),
+            )
+            ->renderHook(
+                PanelsRenderHook::BODY_END,
+                fn (): string => view('filament.components.mobile-quick-add-fab')->render(),
             )
             ->renderHook(
                 PanelsRenderHook::SIMPLE_LAYOUT_START,
@@ -69,6 +80,10 @@ class AppPanelProvider extends PanelProvider
             )
             ->colors([
                 'primary' => '#4d7c3f',
+                'gray' => Color::Stone,
+                'success' => Color::Emerald,
+                'danger' => Color::Rose,
+                'warning' => Color::Amber,
             ])
             ->discoverResources(in: app_path('Filament/Resources'), for: 'App\Filament\Resources')
             ->discoverPages(in: app_path('Filament/Pages'), for: 'App\Filament\Pages')
@@ -104,7 +119,7 @@ class AppPanelProvider extends PanelProvider
                         'uk' => 'Українська',
                         'en' => 'English',
                     ])
-                    ->persist('session'),
+                    ->persist('user'),
             )
             ->plugin(PasskeysPlugin::make())
             ->authMiddleware([

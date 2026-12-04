@@ -145,7 +145,8 @@ return [
         'apply_success_body' => 'Оновлено транзакцій: :count.',
     ],
     'exports' => [
-        'transactions_csv' => 'Експорт CSV для Excel',
+        'transactions_csv' => 'Експорт CSV',
+        'transactions_csv_excel' => 'Експорт CSV для Excel',
         'date' => 'Дата',
         'time' => 'Час',
         'type' => 'Тип',
@@ -183,6 +184,8 @@ return [
     ],
     'profile' => [
         'phone' => 'Телефон',
+        'language' => 'Мова сайту та бота',
+        'language_help' => 'Застосовується для інтерфейсу PurrBudget, Telegram-бота, сповіщень і звітів.',
         'base_currency' => 'Базова валюта',
         'base_currency_help' => 'Використовується для зведення загального балансу (Net Worth) та графіків аналітики.',
         'notifications_section' => 'Telegram і сповіщення',
@@ -231,6 +234,8 @@ return [
         'budget_exceeded_alert' => 'Перевищено бюджет «:category»: :spent з :limit (:percent%)!',
         'help_title' => 'PurrBudget Telegram-бот',
         'help_quick_add' => 'Швидке додавання (просто надішли повідомлення):',
+        'help_example_expense' => '150 кава',
+        'help_example_income' => '+5000 фріланс',
         'help_commands' => 'Команди:',
     ],
     'reports' => [

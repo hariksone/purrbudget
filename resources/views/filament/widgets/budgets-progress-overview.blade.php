@@ -1,11 +1,11 @@
 <x-filament-widgets::widget>
     <style>
         .mur-budgets-widget {
-            border: 1px solid rgba(231, 229, 228, 0.9);
-            border-radius: 28px;
+            border: 1px solid var(--mur-border, rgba(28, 25, 23, 0.08));
+            border-radius: var(--mur-radius, 20px);
             padding: 20px;
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 250, 249, 0.96));
-            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            background: var(--mur-surface, #ffffff);
+            box-shadow: var(--mur-shadow, 0 1px 2px rgba(0, 0, 0, 0.03));
         }
 
         .mur-budgets-widget__header {
@@ -20,27 +20,27 @@
             font-size: 16px;
             font-weight: 700;
             letter-spacing: -0.02em;
-            color: #1c1917;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-budgets-widget__subtitle {
             margin: 4px 0 0;
             font-size: 13px;
-            color: #78716c;
+            color: var(--mur-muted, #78716c);
         }
 
         .mur-budgets-widget__grid {
             margin-top: 16px;
             display: grid;
-            grid-template-columns: repeat(1, minmax(0, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
             gap: 12px;
         }
 
         .mur-budgets-widget__card {
-            border: 1px solid rgba(231, 229, 228, 0.88);
-            border-radius: 20px;
+            border: 1px solid var(--mur-border, rgba(28, 25, 23, 0.08));
+            border-radius: 16px;
             padding: 16px;
-            background: rgba(255, 255, 255, 0.95);
+            background: var(--mur-surface-soft, #fafaf7);
         }
 
         .mur-budgets-widget__card--warning {
@@ -48,8 +48,12 @@
         }
 
         .mur-budgets-widget__card--exceeded {
-            border-color: rgba(239, 68, 68, 0.6);
-            background: rgba(254, 242, 242, 0.55);
+            border-color: rgba(239, 68, 68, 0.55);
+            background: rgba(254, 242, 242, 0.6);
+        }
+
+        .dark .mur-budgets-widget__card--exceeded {
+            background: rgba(127, 29, 29, 0.22);
         }
 
         .mur-budgets-widget__top {
@@ -63,7 +67,7 @@
             margin: 0;
             font-size: 14px;
             font-weight: 700;
-            color: #1c1917;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-budgets-widget__percent {
@@ -73,8 +77,14 @@
             padding: 4px 10px;
             font-size: 11px;
             font-weight: 700;
+            font-variant-numeric: tabular-nums;
             color: #166534;
             background: #dcfce7;
+        }
+
+        .dark .mur-budgets-widget__percent {
+            color: #86efac;
+            background: rgba(34, 197, 94, 0.18);
         }
 
         .mur-budgets-widget__percent--warning {
@@ -82,9 +92,19 @@
             background: #fef3c7;
         }
 
+        .dark .mur-budgets-widget__percent--warning {
+            color: #fcd34d;
+            background: rgba(245, 158, 11, 0.2);
+        }
+
         .mur-budgets-widget__percent--exceeded {
             color: #991b1b;
             background: #fee2e2;
+        }
+
+        .dark .mur-budgets-widget__percent--exceeded {
+            color: #fca5a5;
+            background: rgba(239, 68, 68, 0.2);
         }
 
         .mur-budgets-widget__bar {
@@ -93,7 +113,7 @@
             width: 100%;
             overflow: hidden;
             border-radius: 999px;
-            background: #e7e5e4;
+            background: rgba(120, 113, 108, 0.18);
         }
 
         .mur-budgets-widget__fill {
@@ -117,7 +137,8 @@
             justify-content: space-between;
             gap: 8px;
             font-size: 12px;
-            color: #57534e;
+            font-variant-numeric: tabular-nums;
+            color: var(--mur-muted, #57534e);
         }
 
         .mur-budgets-widget__remaining--exceeded {
@@ -125,16 +146,8 @@
             color: #b91c1c;
         }
 
-        @media (min-width: 768px) {
-            .mur-budgets-widget__grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-        }
-
-        @media (min-width: 1280px) {
-            .mur-budgets-widget__grid {
-                grid-template-columns: repeat(3, minmax(0, 1fr));
-            }
+        .dark .mur-budgets-widget__remaining--exceeded {
+            color: #fca5a5;
         }
     </style>
 

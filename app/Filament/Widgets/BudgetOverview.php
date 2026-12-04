@@ -73,7 +73,9 @@ class BudgetOverview extends StatsOverviewWidget
         );
 
         $incomeStat = Stat::make(__('budget.dashboard.month_income'), $incomeDisplay['primary'])
+            ->icon('heroicon-o-arrow-trending-up')
             ->color('success')
+            ->extraAttributes(['class' => 'mur-stat-income'])
             ->description($this->combineDescriptions($incomeDisplay['secondary'], $incomeTrend['label']));
 
         if ($incomeTrend['icon'] !== null) {
@@ -81,7 +83,9 @@ class BudgetOverview extends StatsOverviewWidget
         }
 
         $expensesStat = Stat::make(__('budget.dashboard.month_expenses'), $expensesDisplay['primary'])
+            ->icon('heroicon-o-arrow-trending-down')
             ->color('danger')
+            ->extraAttributes(['class' => 'mur-stat-expense'])
             ->description($this->combineDescriptions($expensesDisplay['secondary'], $expensesTrend['label']));
 
         if ($expensesTrend['icon'] !== null) {
@@ -90,8 +94,10 @@ class BudgetOverview extends StatsOverviewWidget
 
         return [
             Stat::make(__('budget.dashboard.current_balance'), $balanceDisplay['primary'])
+                ->icon('heroicon-o-wallet')
                 ->description($balanceDisplay['secondary'])
-                ->color('warning'),
+                ->color('primary')
+                ->extraAttributes(['class' => 'mur-stat-hero']),
             $incomeStat,
             $expensesStat,
         ];

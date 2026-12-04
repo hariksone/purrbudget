@@ -1,11 +1,11 @@
 <x-filament-panels::page>
     <style>
         .mur-family-card {
-            border: 1px solid rgba(231, 229, 228, 0.9);
-            border-radius: 24px;
+            border: 1px solid var(--mur-border, rgba(28, 25, 23, 0.08));
+            border-radius: var(--mur-radius, 20px);
             padding: 20px;
-            background: #ffffff;
-            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            background: var(--mur-surface, #ffffff);
+            box-shadow: var(--mur-shadow, 0 1px 2px rgba(0, 0, 0, 0.03));
         }
 
         .mur-family-card + .mur-family-card {
@@ -16,13 +16,13 @@
             margin: 0;
             font-size: 16px;
             font-weight: 700;
-            color: #1c1917;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-family-subtitle {
             margin: 6px 0 0;
             font-size: 13px;
-            color: #57534e;
+            color: var(--mur-muted, #57534e);
             line-height: 1.5;
         }
 
@@ -38,10 +38,16 @@
             align-items: center;
             justify-content: space-between;
             gap: 12px;
-            border: 1px solid #e7e5e4;
+            border: 1px solid var(--mur-border, #e7e5e4);
             border-radius: 16px;
             padding: 12px 14px;
-            background: #fafaf9;
+            background: var(--mur-surface-soft, #fafaf7);
+        }
+
+        .mur-family-member-name {
+            font-size: 14px;
+            font-weight: 700;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-family-badge {
@@ -55,32 +61,42 @@
             background: #dcfce7;
         }
 
+        .dark .mur-family-badge {
+            color: #86efac;
+            background: rgba(34, 197, 94, 0.18);
+        }
+
         .mur-family-badge--muted {
-            color: #57534e;
-            background: #e7e5e4;
+            color: var(--mur-muted, #57534e);
+            background: rgba(120, 113, 108, 0.16);
         }
 
         .mur-family-btn {
-            border: 1px solid #d6d3d1;
+            border: 1px solid var(--mur-border, #d6d3d1);
             border-radius: 999px;
             padding: 5px 12px;
             font-size: 12px;
             font-weight: 600;
-            color: #1c1917;
-            background: #ffffff;
+            color: var(--mur-text, #1c1917);
+            background: var(--mur-surface, #ffffff);
             cursor: pointer;
         }
 
         .mur-family-btn--danger {
-            border-color: #fecaca;
+            border-color: rgba(239, 68, 68, 0.35);
             color: #b91c1c;
             background: #fef2f2;
+        }
+
+        .dark .mur-family-btn--danger {
+            color: #fca5a5;
+            background: rgba(239, 68, 68, 0.16);
         }
 
         .mur-family-link {
             font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
             font-size: 12px;
-            color: #44403c;
+            color: var(--mur-muted, #44403c);
             word-break: break-all;
         }
     </style>
@@ -110,7 +126,7 @@
                 @foreach ($members as $member)
                     <div class="mur-family-row">
                         <div>
-                            <div style="font-size: 14px; font-weight: 700; color: #1c1917">
+                            <div class="mur-family-member-name">
                                 {{ $member->user?->name }}
                             </div>
                             <div style="font-size: 12px; color: #78716c; margin-top: 2px">

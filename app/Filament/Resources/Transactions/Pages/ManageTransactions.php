@@ -13,12 +13,6 @@ class ManageTransactions extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
-            Action::make('exportCsv')
-                ->label(__('budget.exports.transactions_csv'))
-                ->icon('heroicon-m-arrow-down-tray')
-                ->color('gray')
-                ->url(fn (): string => route('exports.transactions.csv', $this->getCsvExportQueryParameters()))
-                ->openUrlInNewTab(),
             Action::make('createExpense')
                 ->label(__('budget.transactions.add_expense'))
                 ->icon('heroicon-m-minus-circle')
@@ -34,6 +28,13 @@ class ManageTransactions extends ManageRecords
                 ->icon('heroicon-m-arrows-right-left')
                 ->color('gray')
                 ->url(TransactionResource::getUrl('create', ['type' => 'transfer'])),
+            Action::make('exportCsv')
+                ->label(__('budget.exports.transactions_csv'))
+                ->tooltip(__('budget.exports.transactions_csv_excel'))
+                ->icon('heroicon-m-arrow-down-tray')
+                ->color('gray')
+                ->url(fn (): string => route('exports.transactions.csv', $this->getCsvExportQueryParameters()))
+                ->openUrlInNewTab(),
         ];
     }
 

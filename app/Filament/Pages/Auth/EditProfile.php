@@ -20,9 +20,15 @@ use Filament\Schemas\Components\Section;
 use Filament\Schemas\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
+use Prunacatalin\FilamentLocaleSwitcher\LocaleResolver;
+use Prunacatalin\FilamentLocaleSwitcher\LocaleSwitchPlugin;
 
 class EditProfile extends BaseEditProfile
 {
+    private ?string $previousLocale = null;
+
+    private bool $localeChanged = false;
+
     public function form(Schema $schema): Schema
     {
         return $schema
@@ -34,6 +40,16 @@ class EditProfile extends BaseEditProfile
                     ->tel()
                     ->maxLength(32)
                     ->unique(ignoreRecord: true),
+                Select::make('locale')
+                    ->label(__('budget.profile.language'))
+                    ->helperText(__('budget.profile.language_help'))
+                    ->options(User::supportedLocales())
+                    ->formatStateUsing(fn (?string $state): string => User::normalizeLocale($state)
+                        ?? User::normalizeLocale(app()->getLocale())
+                        ?? 'uk')
+                    ->default(fn (): string => User::normalizeLocale(app()->getLocale()) ?? 'uk')
+                    ->in(array_keys(User::supportedLocales()))
+                    ->required(),
                 Select::make('base_currency')
                     ->label(__('budget.profile.base_currency'))
                     ->helperText(__('budget.profile.base_currency_help'))
@@ -94,6 +110,43 @@ class EditProfile extends BaseEditProfile
                             ->label(__('budget.reports.monobank_failures_enabled')),
                     ]),
             ]);
+    }
+
+    protected function beforeSave(): void
+    {
+        $user = $this->getUser();
+        $this->previousLocale = $user instanceof User ? $user->locale : null;
+        $this->localeChanged = false;
+    }
+
+    protected function afterSave(): void
+    {
+        $user = $this->getUser();
+
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $locale = User::normalizeLocale($user->locale);
+
+        if ($locale === null) {
+            return;
+        }
+
+        $resolver = new LocaleResolver(app(LocaleSwitchPlugin::class));
+        session()->put($resolver->sessionKey(), $locale);
+        app()->setLocale($locale);
+
+        $this->localeChanged = $this->previousLocale !== $locale;
+    }
+
+    protected function getRedirectUrl(): ?string
+    {
+        if ($this->localeChanged) {
+            return static::getUrl();
+        }
+
+        return parent::getRedirectUrl();
     }
 
     protected function getHeaderActions(): array

@@ -6,6 +6,7 @@ use App\Services\Categories\UserCategoryService;
 use Database\Factories\UserFactory;
 use Filament\Models\Contracts\FilamentUser;
 use Filament\Panel;
+use Illuminate\Contracts\Translation\HasLocalePreference;
 use Illuminate\Database\Eloquent\Attributes\Fillable;
 use Illuminate\Database\Eloquent\Attributes\Hidden;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -20,6 +21,7 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
 #[Fillable([
     'name',
     'email',
+    'locale',
     'phone',
     'password',
     'base_currency',
@@ -36,10 +38,30 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
     'last_report_sent_at',
 ])]
 #[Hidden(['password', 'remember_token'])]
-class User extends Authenticatable implements FilamentUser, PasskeyUser
+class User extends Authenticatable implements FilamentUser, HasLocalePreference, PasskeyUser
 {
     /** @use HasFactory<UserFactory> */
     use HasFactory, Notifiable, PasskeyAuthenticatable;
+
+    /**
+     * @return array<string, string>
+     */
+    public static function supportedLocales(): array
+    {
+        return [
+            'uk' => 'Українська',
+            'en' => 'English',
+        ];
+    }
+
+    public static function normalizeLocale(?string $locale): ?string
+    {
+        $normalized = strtolower(substr(trim((string) $locale), 0, 2));
+
+        return array_key_exists($normalized, self::supportedLocales())
+            ? $normalized
+            : null;
+    }
 
     protected static function booted(): void
     {
@@ -111,6 +133,13 @@ class User extends Authenticatable implements FilamentUser, PasskeyUser
     public function preferredBaseCurrency(): string
     {
         return strtoupper(trim((string) ($this->base_currency ?? 'UAH'))) ?: 'UAH';
+    }
+
+    public function preferredLocale(): string
+    {
+        return self::normalizeLocale($this->locale)
+            ?? self::normalizeLocale((string) config('app.locale', 'uk'))
+            ?? 'uk';
     }
 
     protected function casts(): array

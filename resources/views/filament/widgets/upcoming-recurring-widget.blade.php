@@ -1,11 +1,11 @@
 <x-filament-widgets::widget>
     <style>
         .mur-recurring-widget {
-            border: 1px solid rgba(231, 229, 228, 0.9);
-            border-radius: 28px;
+            border: 1px solid var(--mur-border, rgba(28, 25, 23, 0.08));
+            border-radius: var(--mur-radius, 20px);
             padding: 20px;
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 250, 249, 0.96));
-            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            background: var(--mur-surface, #ffffff);
+            box-shadow: var(--mur-shadow, 0 1px 2px rgba(0, 0, 0, 0.03));
         }
 
         .mur-recurring-widget__title {
@@ -13,13 +13,13 @@
             font-size: 16px;
             font-weight: 700;
             letter-spacing: -0.02em;
-            color: #1c1917;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-recurring-widget__subtitle {
             margin: 4px 0 0;
             font-size: 13px;
-            color: #78716c;
+            color: var(--mur-muted, #78716c);
         }
 
         .mur-recurring-widget__list {
@@ -34,17 +34,17 @@
             align-items: center;
             justify-content: space-between;
             gap: 12px;
-            border: 1px solid rgba(231, 229, 228, 0.88);
-            border-radius: 18px;
+            border: 1px solid var(--mur-border, rgba(28, 25, 23, 0.08));
+            border-radius: 16px;
             padding: 14px 16px;
-            background: rgba(255, 255, 255, 0.94);
+            background: var(--mur-surface-soft, #fafaf7);
         }
 
         .mur-recurring-widget__name {
             margin: 0;
             font-size: 14px;
             font-weight: 700;
-            color: #1c1917;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-recurring-widget__meta {
@@ -53,7 +53,7 @@
             flex-wrap: wrap;
             gap: 6px;
             font-size: 12px;
-            color: #78716c;
+            color: var(--mur-muted, #78716c);
         }
 
         .mur-recurring-widget__badge {
@@ -63,8 +63,8 @@
             padding: 2px 8px;
             font-size: 11px;
             font-weight: 600;
-            color: #57534e;
-            background: #f5f5f4;
+            color: var(--mur-muted, #57534e);
+            background: rgba(120, 113, 108, 0.14);
         }
 
         .mur-recurring-widget__badge--due {
@@ -72,9 +72,19 @@
             background: #fee2e2;
         }
 
+        .dark .mur-recurring-widget__badge--due {
+            color: #fca5a5;
+            background: rgba(239, 68, 68, 0.2);
+        }
+
         .mur-recurring-widget__badge--soon {
             color: #92400e;
             background: #fef3c7;
+        }
+
+        .dark .mur-recurring-widget__badge--soon {
+            color: #fcd34d;
+            background: rgba(245, 158, 11, 0.2);
         }
 
         .mur-recurring-widget__right {
@@ -87,7 +97,8 @@
         .mur-recurring-widget__amount {
             font-size: 15px;
             font-weight: 700;
-            color: #1c1917;
+            font-variant-numeric: tabular-nums;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-recurring-widget__button {

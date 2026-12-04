@@ -22,9 +22,7 @@ use Filament\Forms\Components\TextInput;
 use Filament\Resources\Resource;
 use Filament\Schemas\Components\Utilities\Get;
 use Filament\Schemas\Schema;
-use Filament\Support\Enums\FontWeight;
-use Filament\Tables\Columns\Layout\Stack;
-use Filament\Tables\Columns\TextColumn;
+use Filament\Tables\Columns\ViewColumn;
 use Filament\Tables\Filters\Filter;
 use Filament\Tables\Filters\Indicator;
 use Filament\Tables\Filters\SelectFilter;
@@ -157,20 +155,11 @@ class TransactionResource extends Resource
             ->modifyQueryUsing(fn (Builder $query): Builder => $query->with(['account', 'category', 'author', 'transferDestinationAccount']))
             ->defaultSort('happened_at', 'desc')
             ->columns([
-                Stack::make([
-                    TextColumn::make('timeline_amount')
-                        ->state(fn (Transaction $record): string => static::formatTimelineAmount($record))
-                        ->weight(fn (Transaction $record): FontWeight => $record->type === 'transfer' ? FontWeight::Medium : FontWeight::Bold)
-                        ->size('medium')
-                        ->color(fn (Transaction $record): string => static::timelineAmountColor($record)),
-                    TextColumn::make('timeline_context')
-                        ->state(fn (Transaction $record): string => static::formatTimelineContent($record))
-                        ->searchable(
-                            query: fn (Builder $query, string $search): Builder => app(TransactionFilterService::class)->applySearch($query, $search),
-                        )
-                        ->size('small')
-                        ->color('gray'),
-                ]),
+                ViewColumn::make('transaction_row')
+                    ->view('filament.tables.columns.transaction-timeline-row')
+                    ->searchable(
+                        query: fn (Builder $query, string $search): Builder => app(TransactionFilterService::class)->applySearch($query, $search),
+                    ),
             ])
             ->searchPlaceholder(__('budget.transactions.search_placeholder'))
             ->filters([

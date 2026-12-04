@@ -8,13 +8,19 @@ use App\Services\Telegram\TelegramBotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Prunacatalin\FilamentLocaleSwitcher\LocaleResolver;
+use Prunacatalin\FilamentLocaleSwitcher\LocaleSwitchPlugin;
 use Throwable;
 
 class TelegramAuthController extends Controller
 {
     public function start(Request $request, TelegramAuthService $telegramAuthService): JsonResponse
     {
-        $challenge = $telegramAuthService->createLoginChallenge();
+        $resolver = new LocaleResolver(app(LocaleSwitchPlugin::class));
+        $locale = User::normalizeLocale((string) $request->session()->get($resolver->sessionKey(), ''))
+            ?? User::normalizeLocale(app()->getLocale());
+
+        $challenge = $telegramAuthService->createLoginChallenge($locale);
 
         if ($challenge === null) {
             return response()->json([
@@ -86,6 +92,11 @@ class TelegramAuthController extends Controller
         if ($result['status'] === 'approved' && $result['user'] instanceof User) {
             Auth::login($result['user'], remember: true);
             $request->session()->regenerate();
+
+            if (filled($result['user']->locale)) {
+                $resolver = new LocaleResolver(app(LocaleSwitchPlugin::class));
+                $request->session()->put($resolver->sessionKey(), $result['user']->preferredLocale());
+            }
 
             return response()->json([
                 'status' => 'authenticated',

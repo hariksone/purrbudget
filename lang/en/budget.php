@@ -145,7 +145,8 @@ return [
         'apply_success_body' => 'Updated transactions: :count.',
     ],
     'exports' => [
-        'transactions_csv' => 'Export CSV for Excel',
+        'transactions_csv' => 'Export CSV',
+        'transactions_csv_excel' => 'Export CSV for Excel',
         'date' => 'Date',
         'time' => 'Time',
         'type' => 'Type',
@@ -183,6 +184,8 @@ return [
     ],
     'profile' => [
         'phone' => 'Phone',
+        'language' => 'Website & Bot Language',
+        'language_help' => 'Used for the PurrBudget interface, Telegram bot, alerts, and reports.',
         'base_currency' => 'Base currency',
         'base_currency_help' => 'Used for unified Net Worth and analytics charts.',
         'notifications_section' => 'Telegram & Notifications',
@@ -231,6 +234,8 @@ return [
         'budget_exceeded_alert' => 'Budget ":category" exceeded: :spent of :limit (:percent%)!',
         'help_title' => 'PurrBudget Telegram Bot',
         'help_quick_add' => 'Quick logging (just send a message):',
+        'help_example_expense' => '150 coffee',
+        'help_example_income' => '+5000 freelance',
         'help_commands' => 'Commands:',
     ],
     'reports' => [

@@ -16,9 +16,12 @@ class CashflowTrendChart extends ChartWidget
 
     protected static ?int $sort = 4;
 
-    protected ?string $maxHeight = '320px';
+    protected ?string $maxHeight = '300px';
 
-    protected int|string|array $columnSpan = 'full';
+    protected int|string|array $columnSpan = [
+        'default' => 'full',
+        'lg' => 1,
+    ];
 
     public ?string $filter = '6';
 
@@ -131,22 +134,28 @@ class CashflowTrendChart extends ChartWidget
                 [
                     'label' => __('budget.transaction_types.income')." ({$baseCurrency})",
                     'data' => $incomes,
-                    'backgroundColor' => 'rgba(22, 163, 74, 0.78)',
-                    'borderColor' => '#16A34A',
+                    'backgroundColor' => 'rgba(77, 124, 63, 0.85)',
+                    'borderColor' => '#4d7c3f',
+                    'borderRadius' => 6,
+                    'maxBarThickness' => 28,
                 ],
                 [
                     'label' => __('budget.transaction_types.expense')." ({$baseCurrency})",
                     'data' => $expenses,
-                    'backgroundColor' => 'rgba(239, 68, 68, 0.78)',
-                    'borderColor' => '#EF4444',
+                    'backgroundColor' => 'rgba(244, 114, 114, 0.85)',
+                    'borderColor' => '#e11d48',
+                    'borderRadius' => 6,
+                    'maxBarThickness' => 28,
                 ],
                 [
                     'type' => 'line',
                     'label' => __('budget.dashboard.net_cashflow')." ({$baseCurrency})",
                     'data' => $netValues,
-                    'borderColor' => '#2563EB',
-                    'backgroundColor' => 'rgba(37, 99, 235, 0.14)',
-                    'tension' => 0.3,
+                    'borderColor' => '#3b82f6',
+                    'backgroundColor' => 'rgba(59, 130, 246, 0.14)',
+                    'borderWidth' => 2.5,
+                    'pointRadius' => 3.5,
+                    'tension' => 0.35,
                     'fill' => false,
                 ],
             ],
@@ -175,6 +184,18 @@ class CashflowTrendChart extends ChartWidget
             'plugins' => [
                 'legend' => [
                     'position' => 'bottom',
+                ],
+            ],
+            'scales' => [
+                'x' => [
+                    'grid' => [
+                        'display' => false,
+                    ],
+                ],
+                'y' => [
+                    'grid' => [
+                        'color' => 'rgba(120, 113, 108, 0.12)',
+                    ],
                 ],
             ],
         ];

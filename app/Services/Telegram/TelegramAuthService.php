@@ -15,7 +15,7 @@ class TelegramAuthService
     /**
      * @return array{token: string, verifier: string, url: string}|null
      */
-    public function createLoginChallenge(): ?array
+    public function createLoginChallenge(?string $locale = null): ?array
     {
         $botUsername = $this->botUsername();
 
@@ -30,6 +30,7 @@ class TelegramAuthService
             'status' => 'pending',
             'verifier_hash' => hash('sha256', $verifier),
             'user_id' => null,
+            'locale' => User::normalizeLocale($locale),
         ], now()->addMinutes(self::LOGIN_TTL_MINUTES));
 
         return [
@@ -44,6 +45,17 @@ class TelegramAuthService
         $entry = Cache::get($this->loginCacheKey($token));
 
         return is_array($entry) && ($entry['status'] ?? null) === 'pending';
+    }
+
+    public function loginChallengeLocale(string $token): ?string
+    {
+        $entry = Cache::get($this->loginCacheKey($token));
+
+        if (! is_array($entry)) {
+            return null;
+        }
+
+        return User::normalizeLocale(isset($entry['locale']) ? (string) $entry['locale'] : null);
     }
 
     public function findRegisteredUserByTelegramId(string $telegramId): ?User
@@ -73,6 +85,17 @@ class TelegramAuthService
         $context = Cache::pull($this->pendingContactCacheKey($telegramId));
 
         return is_array($context) ? $context : null;
+    }
+
+    public function pendingPhoneRegistrationLocale(string $telegramId): ?string
+    {
+        $context = Cache::get($this->pendingContactCacheKey($telegramId));
+
+        if (! is_array($context)) {
+            return null;
+        }
+
+        return User::normalizeLocale(isset($context['locale']) ? (string) $context['locale'] : null);
     }
 
     public function normalizePhone(?string $phone): ?string
@@ -212,10 +235,14 @@ class TelegramAuthService
         }
 
         $phoneAvailable = $phone !== null && ! User::query()->where('phone', $phone)->exists();
+        $locale = User::normalizeLocale(isset($payload['locale']) ? (string) $payload['locale'] : null)
+            ?? User::normalizeLocale((string) config('app.locale', 'uk'))
+            ?? 'uk';
 
         return User::query()->create([
             'name' => $fullName,
             'email' => "tg_{$telegramId}@telegram.purrbudget.local",
+            'locale' => $locale,
             'phone' => $phoneAvailable ? $phone : null,
             'password' => Str::password(32),
             'base_currency' => 'UAH',

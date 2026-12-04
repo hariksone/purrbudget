@@ -1,11 +1,11 @@
 <x-filament-widgets::widget>
     <style>
         .mur-goals-widget {
-            border: 1px solid rgba(231, 229, 228, 0.9);
-            border-radius: 28px;
+            border: 1px solid var(--mur-border, rgba(28, 25, 23, 0.08));
+            border-radius: var(--mur-radius, 20px);
             padding: 20px;
-            background: linear-gradient(180deg, rgba(255, 255, 255, 0.98), rgba(250, 250, 249, 0.96));
-            box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+            background: var(--mur-surface, #ffffff);
+            box-shadow: var(--mur-shadow, 0 1px 2px rgba(0, 0, 0, 0.03));
         }
 
         .mur-goals-widget__title {
@@ -13,27 +13,27 @@
             font-size: 16px;
             font-weight: 700;
             letter-spacing: -0.02em;
-            color: #1c1917;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-goals-widget__subtitle {
             margin: 4px 0 0;
             font-size: 13px;
-            color: #78716c;
+            color: var(--mur-muted, #78716c);
         }
 
         .mur-goals-widget__grid {
             margin-top: 16px;
             display: grid;
-            grid-template-columns: repeat(1, minmax(0, 1fr));
+            grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
             gap: 12px;
         }
 
         .mur-goals-widget__card {
-            border: 1px solid rgba(231, 229, 228, 0.88);
-            border-radius: 20px;
+            border: 1px solid var(--mur-border, rgba(28, 25, 23, 0.08));
+            border-radius: 16px;
             padding: 16px;
-            background: rgba(255, 255, 255, 0.95);
+            background: var(--mur-surface-soft, #fafaf7);
         }
 
         .mur-goals-widget__top {
@@ -47,7 +47,7 @@
             margin: 0;
             font-size: 14px;
             font-weight: 700;
-            color: #1c1917;
+            color: var(--mur-text, #1c1917);
         }
 
         .mur-goals-widget__badges {
@@ -64,13 +64,18 @@
             padding: 3px 8px;
             font-size: 11px;
             font-weight: 600;
-            color: #57534e;
-            background: #f5f5f4;
+            color: var(--mur-muted, #57534e);
+            background: rgba(120, 113, 108, 0.14);
         }
 
         .mur-goals-widget__badge--jar {
             color: #166534;
             background: #dcfce7;
+        }
+
+        .dark .mur-goals-widget__badge--jar {
+            color: #86efac;
+            background: rgba(34, 197, 94, 0.18);
         }
 
         .mur-goals-widget__percent {
@@ -79,7 +84,12 @@
             gap: 6px;
             font-size: 12px;
             font-weight: 700;
+            font-variant-numeric: tabular-nums;
             color: #166534;
+        }
+
+        .dark .mur-goals-widget__percent {
+            color: #86efac;
         }
 
         .mur-goals-widget__bar {
@@ -88,7 +98,7 @@
             width: 100%;
             overflow: hidden;
             border-radius: 999px;
-            background: #e7e5e4;
+            background: rgba(120, 113, 108, 0.18);
         }
 
         .mur-goals-widget__fill {
@@ -104,7 +114,8 @@
             justify-content: space-between;
             gap: 8px;
             font-size: 12px;
-            color: #57534e;
+            font-variant-numeric: tabular-nums;
+            color: var(--mur-muted, #57534e);
         }
 
         .mur-goals-widget__sync {
@@ -119,21 +130,14 @@
             cursor: pointer;
         }
 
+        .dark .mur-goals-widget__sync {
+            color: #86efac;
+            background: rgba(34, 197, 94, 0.2);
+        }
+
         .mur-goals-widget__sync svg {
             width: 14px;
             height: 14px;
-        }
-
-        @media (min-width: 768px) {
-            .mur-goals-widget__grid {
-                grid-template-columns: repeat(2, minmax(0, 1fr));
-            }
-        }
-
-        @media (min-width: 1280px) {
-            .mur-goals-widget__grid {
-                grid-template-columns: repeat(3, minmax(0, 1fr));
-            }
         }
     </style>
 
