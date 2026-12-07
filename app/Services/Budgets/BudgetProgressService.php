@@ -49,7 +49,13 @@ class BudgetProgressService
             })
             ->when(
                 $categoryId !== null,
-                fn (Builder $query): Builder => $query->where('budgets.category_id', $categoryId),
+                function (Builder $query) use ($userId, $categoryId): Builder {
+                    $matchingCategoryIds = $this->familyAccessService->matchingCategoryIds($userId, $categoryId);
+
+                    return $matchingCategoryIds === []
+                        ? $query->whereRaw('1 = 0')
+                        : $query->whereIn('budgets.category_id', $matchingCategoryIds);
+                },
             )
             ->with('category')
             ->get();

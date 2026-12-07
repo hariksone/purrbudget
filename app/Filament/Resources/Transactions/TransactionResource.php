@@ -409,13 +409,17 @@ class TransactionResource extends Resource
                     }),
                 SelectFilter::make('category_id')
                     ->label(__('budget.categories.single'))
-                    ->options(fn (): array => Category::query()
-                        ->where('user_id', auth()->id())
-                        ->orderBy('name')
-                        ->get()
-                        ->mapWithKeys(fn (Category $category): array => [$category->getKey() => $category->display_name])
-                        ->all())
-                    ->searchable(),
+                    ->options(fn (): array => app(FamilyAccessService::class)->filterCategoryOptions(auth()->id()))
+                    ->searchable()
+                    ->query(function (Builder $query, array $data): Builder {
+                        if (blank($data['value'] ?? null) || ! auth()->id()) {
+                            return $query;
+                        }
+
+                        return app(TransactionFilterService::class)->apply($query, (int) auth()->id(), [
+                            'category_id' => (int) $data['value'],
+                        ]);
+                    }),
                 Filter::make('uncategorized')
                     ->label(__('budget.transactions.filter_uncategorized'))
                     ->toggle()

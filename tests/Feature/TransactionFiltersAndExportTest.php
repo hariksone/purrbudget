@@ -5,6 +5,7 @@ use App\Models\Account;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Family\FamilyService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Livewire\Livewire;
 
@@ -222,4 +223,96 @@ test('transactions CSV export respects active filters and query parameters while
     expect($foreignAccountResponse->streamedContent())
         ->not->toContain('Morning latte')
         ->not->toContain('Morning latte foreign');
+});
+
+test('category filter matches equivalent family system categories and subcategories', function () {
+    $owner = User::factory()->create();
+    $member = User::factory()->create();
+
+    $familyService = app(FamilyService::class);
+    $family = $familyService->createFamily($owner, 'Сімʼя');
+    $invitation = $familyService->createInvitation($family, $owner, 'editor');
+    $familyService->acceptInvitation($invitation, $member);
+
+    $sharedAccount = Account::factory()->create([
+        'user_id' => $owner->id,
+        'family_id' => $family->id,
+        'name' => 'Сімейна картка',
+    ]);
+
+    $ownerTaxi = Category::query()
+        ->where('user_id', $owner->id)
+        ->where('system_key', 'expense_taxi')
+        ->firstOrFail();
+
+    $memberTaxi = Category::query()
+        ->where('user_id', $member->id)
+        ->where('system_key', 'expense_taxi')
+        ->firstOrFail();
+
+    $ownerChildTaxi = Category::factory()->create([
+        'user_id' => $owner->id,
+        'parent_id' => $ownerTaxi->id,
+        'name' => 'Bolt Comfort',
+        'type' => 'expense',
+    ]);
+
+    $ownerCafe = Category::query()
+        ->where('user_id', $owner->id)
+        ->where('system_key', 'expense_cafe')
+        ->firstOrFail();
+
+    // Transaction categorized with member's Taxi category
+    Transaction::factory()->create([
+        'user_id' => $owner->id,
+        'account_id' => $sharedAccount->id,
+        'category_id' => $memberTaxi->id,
+        'created_by' => $member->id,
+        'type' => 'expense',
+        'amount' => 180,
+        'note' => 'Uklon поїздка',
+        'happened_at' => now(),
+    ]);
+
+    // Transaction categorized with owner's subcategory of Taxi
+    Transaction::factory()->create([
+        'user_id' => $owner->id,
+        'account_id' => $sharedAccount->id,
+        'category_id' => $ownerChildTaxi->id,
+        'created_by' => $owner->id,
+        'type' => 'expense',
+        'amount' => 240,
+        'note' => 'Bolt до вокзалу',
+        'happened_at' => now(),
+    ]);
+
+    // Unrelated cafe expense
+    Transaction::factory()->create([
+        'user_id' => $owner->id,
+        'account_id' => $sharedAccount->id,
+        'category_id' => $ownerCafe->id,
+        'created_by' => $owner->id,
+        'type' => 'expense',
+        'amount' => 95,
+        'note' => 'Капучино',
+        'happened_at' => now(),
+    ]);
+
+    // Owner filters by their own Taxi category -> sees both member's Taxi and child subcategory
+    $this->actingAs($owner);
+
+    Livewire::test(ManageTransactions::class)
+        ->filterTable('category_id', $ownerTaxi->id)
+        ->assertSee('Uklon поїздка')
+        ->assertSee('Bolt до вокзалу')
+        ->assertDontSee('Капучино');
+
+    // Member filters by their own Taxi category -> sees both too
+    $this->actingAs($member);
+
+    Livewire::test(ManageTransactions::class)
+        ->filterTable('category_id', $memberTaxi->id)
+        ->assertSee('Uklon поїздка')
+        ->assertSee('Bolt до вокзалу')
+        ->assertDontSee('Капучино');
 });

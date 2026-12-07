@@ -409,7 +409,7 @@
 .mur-mobile-fab {
     position: fixed;
     right: 20px;
-    bottom: 22px;
+    bottom: calc(22px + env(safe-area-inset-bottom, 0px));
     z-index: 40;
     display: inline-flex;
     align-items: center;

@@ -4,6 +4,7 @@ namespace App\Services\Family;
 
 use App\Models\Account;
 use App\Models\Budget;
+use App\Models\Category;
 use App\Models\FamilyMember;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
@@ -46,6 +47,156 @@ class FamilyAccessService
     public function canEditFamilyResources(User|int|null $user): bool
     {
         return in_array($this->roleFor($user), ['owner', 'editor'], true);
+    }
+
+    /**
+     * @return list<int>
+     */
+    public function familyMemberUserIds(User|int|null $user): array
+    {
+        $userId = $this->resolveUserId($user);
+
+        if ($userId === null) {
+            return [];
+        }
+
+        $familyId = $this->familyIdFor($userId);
+
+        if ($familyId === null) {
+            return [$userId];
+        }
+
+        $memberIds = FamilyMember::query()
+            ->where('family_id', $familyId)
+            ->pluck('user_id')
+            ->map(static fn (mixed $id): int => (int) $id)
+            ->all();
+
+        return array_values(array_unique([$userId, ...$memberIds]));
+    }
+
+    /**
+     * Resolve all category IDs that match the selected category across family members
+     * (by system_key or custom name+type) as well as descendant subcategories.
+     *
+     * @return list<int>
+     */
+    public function matchingCategoryIds(User|int|null $user, int $selectedCategoryId): array
+    {
+        $memberUserIds = $this->familyMemberUserIds($user);
+
+        if ($memberUserIds === []) {
+            return [];
+        }
+
+        $selected = Category::query()
+            ->whereKey($selectedCategoryId)
+            ->whereIn('user_id', $memberUserIds)
+            ->first();
+
+        if (! $selected instanceof Category) {
+            return [];
+        }
+
+        $matchedIds = [(int) $selected->getKey()];
+
+        if (count($memberUserIds) > 1) {
+            if (filled($selected->system_key)) {
+                $siblingIds = Category::query()
+                    ->whereIn('user_id', $memberUserIds)
+                    ->where('system_key', $selected->system_key)
+                    ->pluck('id')
+                    ->map(static fn (mixed $id): int => (int) $id)
+                    ->all();
+
+                $matchedIds = array_values(array_unique([...$matchedIds, ...$siblingIds]));
+            } else {
+                $normalizedName = mb_strtolower(trim((string) $selected->name), 'UTF-8');
+
+                $siblingIds = Category::query()
+                    ->whereIn('user_id', $memberUserIds)
+                    ->where('type', $selected->type)
+                    ->get(['id', 'name'])
+                    ->filter(static fn (Category $category): bool => mb_strtolower(trim((string) $category->name), 'UTF-8') === $normalizedName)
+                    ->pluck('id')
+                    ->map(static fn (mixed $id): int => (int) $id)
+                    ->all();
+
+                $matchedIds = array_values(array_unique([...$matchedIds, ...$siblingIds]));
+            }
+        }
+
+        // Include descendant subcategories (e.g., filtering by parent "Transport" also matches "Taxi").
+        $frontier = $matchedIds;
+
+        for ($depth = 0; $depth < 5 && $frontier !== []; $depth++) {
+            $childIds = Category::query()
+                ->whereIn('user_id', $memberUserIds)
+                ->whereIn('parent_id', $frontier)
+                ->whereNotIn('id', $matchedIds)
+                ->pluck('id')
+                ->map(static fn (mixed $id): int => (int) $id)
+                ->all();
+
+            if ($childIds === []) {
+                break;
+            }
+
+            $matchedIds = array_values(array_unique([...$matchedIds, ...$childIds]));
+            $frontier = $childIds;
+        }
+
+        return $matchedIds;
+    }
+
+    /**
+     * @return array<int, string>
+     */
+    public function filterCategoryOptions(User|int|null $user): array
+    {
+        $userId = $this->resolveUserId($user);
+
+        if ($userId === null) {
+            return [];
+        }
+
+        $memberUserIds = $this->familyMemberUserIds($userId);
+
+        $categories = Category::query()
+            ->whereIn('user_id', $memberUserIds)
+            ->orderByRaw('CASE WHEN user_id = ? THEN 0 ELSE 1 END', [$userId])
+            ->orderBy('name')
+            ->get();
+
+        $seenSystemKeys = [];
+        $seenCustomKeys = [];
+        $options = [];
+
+        foreach ($categories as $category) {
+            if (filled($category->system_key)) {
+                $sysKey = (string) $category->system_key;
+
+                if (isset($seenSystemKeys[$sysKey])) {
+                    continue;
+                }
+
+                $seenSystemKeys[$sysKey] = true;
+            } else {
+                $customKey = $category->type.':'.mb_strtolower(trim((string) $category->name), 'UTF-8');
+
+                if (isset($seenCustomKeys[$customKey])) {
+                    continue;
+                }
+
+                $seenCustomKeys[$customKey] = true;
+            }
+
+            $options[(int) $category->getKey()] = $category->display_name;
+        }
+
+        asort($options, SORT_NATURAL | SORT_FLAG_CASE);
+
+        return $options;
     }
 
     /**

@@ -102,12 +102,13 @@ class ExpensesByCategoryChart extends ChartWidget
             )
             ->when(
                 filled($filters['category_id'] ?? null),
-                fn (Builder $query): Builder => $query->whereHas(
-                    'category',
-                    fn (Builder $categoryQuery): Builder => $categoryQuery
-                        ->whereKey($filters['category_id'])
-                        ->where('user_id', $userId),
-                ),
+                function (Builder $query) use ($familyAccess, $userId, $filters): Builder {
+                    $categoryIds = $familyAccess->matchingCategoryIds($userId, (int) $filters['category_id']);
+
+                    return $categoryIds === []
+                        ? $query->whereRaw('1 = 0')
+                        : $query->whereIn('transactions.category_id', $categoryIds);
+                },
             )
             ->selectRaw('categories.id as category_id')
             ->selectRaw('categories.system_key as category_system_key')

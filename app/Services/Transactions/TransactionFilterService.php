@@ -113,14 +113,16 @@ class TransactionFilterService
         }
 
         if (filled($filters['category_id'] ?? null)) {
-            $categoryId = (int) $filters['category_id'];
-
-            $query->whereHas(
-                'category',
-                fn (Builder $categoryQuery): Builder => $categoryQuery
-                    ->whereKey($categoryId)
-                    ->where('user_id', $userId),
+            $matchingCategoryIds = $this->familyAccessService->matchingCategoryIds(
+                $userId,
+                (int) $filters['category_id'],
             );
+
+            if ($matchingCategoryIds === []) {
+                $query->whereRaw('1 = 0');
+            } else {
+                $query->whereIn('transactions.category_id', $matchingCategoryIds);
+            }
         }
 
         if (! empty($filters['uncategorized'])) {

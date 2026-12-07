@@ -9,7 +9,7 @@ PurrBudget is a personal and family finance tracker built with Laravel and Filam
 - Telegram-registered users can add a real email address and set an initial password in profile settings without needing a prior password
 - Unified Ukrainian and English language preference in profile settings (synced with the topbar switcher) applied across the website, Telegram bot, alerts, and reports
 - Per-user **timezone** setting (defaults to `Europe/Kyiv`; timestamps stored in UTC and displayed in each user's local timezone across timelines, forms, filters, sync timestamps, and exports)
-- Light and Dark Mode support with responsive mobile layouts
+- Light and Dark Mode support with responsive mobile layouts and installable **PWA** support (Web App Manifest, iOS/Android icons, standalone mode, and offline fallback)
 - Profile settings for preferred base currency, phone number, Telegram connection, and notification preferences
 - Permanent self-service account deletion that removes all user data atomically
 - Strict per-user data isolation across all resources, widgets, and exports

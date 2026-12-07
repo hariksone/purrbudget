@@ -72,7 +72,8 @@ class AppPanelProvider extends PanelProvider
             ->darkMode(true)
             ->renderHook(
                 PanelsRenderHook::HEAD_END,
-                fn (): string => view('filament.components.timeline-density-styles')->render(),
+                fn (): string => view('filament.components.pwa-head')->render()
+                    .view('filament.components.timeline-density-styles')->render(),
             )
             ->renderHook(
                 PanelsRenderHook::BODY_END,

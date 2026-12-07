@@ -3,7 +3,6 @@
 namespace App\Filament\Pages;
 
 use App\Filament\Resources\Transactions\TransactionResource;
-use App\Models\Category;
 use App\Services\Family\FamilyAccessService;
 use BackedEnum;
 use Filament\Facades\Filament;
@@ -123,12 +122,7 @@ class Dashboard extends Page
                         ->preload(),
                     Select::make('category_id')
                         ->label(__('budget.dashboard.category_filter'))
-                        ->options(fn (): array => Category::query()
-                            ->where('user_id', auth()->id())
-                            ->orderBy('name')
-                            ->get()
-                            ->mapWithKeys(fn (Category $category): array => [$category->getKey() => $category->display_name])
-                            ->all())
+                        ->options(fn (): array => app(FamilyAccessService::class)->filterCategoryOptions(auth()->id()))
                         ->searchable()
                         ->preload(),
                 ]),
