@@ -302,6 +302,80 @@
     }
 }
 
+/* Transactions listing reactive summary cards */
+.mur-tx-summary {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+}
+
+@media (min-width: 768px) {
+    .mur-tx-summary {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 14px;
+    }
+}
+
+.mur-tx-summary__card {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 12px 14px;
+    border-radius: 16px;
+    border: 1px solid var(--mur-border);
+    background: var(--mur-surface);
+    box-shadow: var(--mur-shadow);
+    min-width: 0;
+}
+
+.mur-tx-summary__label {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--mur-muted);
+    line-height: 1.2;
+}
+
+.mur-tx-summary__value {
+    font-size: 17px;
+    font-weight: 700;
+    line-height: 1.25;
+    color: var(--mur-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+@media (min-width: 768px) {
+    .mur-tx-summary__value {
+        font-size: 19px;
+    }
+}
+
+.mur-tx-summary__value--income {
+    color: #15803d;
+}
+
+.dark .mur-tx-summary__value--income {
+    color: #4ade80;
+}
+
+.mur-tx-summary__value--expense {
+    color: #be123c;
+}
+
+.dark .mur-tx-summary__value--expense {
+    color: #fb7185;
+}
+
+.mur-tx-summary__sub {
+    font-size: 11px;
+    line-height: 1.25;
+    color: var(--mur-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
 /* Custom banking-app transaction timeline row */
 .mur-tx-row {
     display: flex;

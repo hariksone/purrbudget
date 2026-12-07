@@ -316,3 +316,84 @@ test('category filter matches equivalent family system categories and subcategor
         ->assertSee('Bolt до вокзалу')
         ->assertDontSee('Капучино');
 });
+
+test('transactions listing summary reflects active search and filters', function () {
+    $user = User::factory()->create(['locale' => 'uk']);
+    $account = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Mono',
+        'currency' => 'UAH',
+    ]);
+    $cash = Account::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Готівка',
+        'currency' => 'UAH',
+    ]);
+
+    $taxiCategory = Category::query()
+        ->where('user_id', $user->id)
+        ->where('system_key', 'expense_taxi')
+        ->firstOrFail();
+
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'category_id' => $taxiCategory->id,
+        'created_by' => $user->id,
+        'type' => 'expense',
+        'amount' => 350,
+        'note' => 'Uklon таксі',
+        'happened_at' => now(),
+    ]);
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'created_by' => $user->id,
+        'type' => 'income',
+        'amount' => 1000,
+        'note' => 'Фріланс',
+        'happened_at' => now(),
+    ]);
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'transfer_destination_account_id' => $cash->id,
+        'created_by' => $user->id,
+        'type' => 'transfer',
+        'amount' => 200,
+        'note' => 'Переказ',
+        'happened_at' => now(),
+    ]);
+
+    $this->actingAs($user);
+
+    // Unfiltered: income +1000, expense -350, net +650, total 3, transfers 1
+    $unfiltered = Livewire::test(ManageTransactions::class);
+    $unfiltered
+        ->assertSee('mur-tx-summary', false)
+        ->assertSee('1 000.00')
+        ->assertSee('350.00')
+        ->assertSee('650.00');
+
+    expect($unfiltered->instance()->getSummaryMetrics())
+        ->toMatchArray([
+            'total_count' => 3,
+            'transfers_count' => 1,
+            'net_positive' => true,
+            'net_negative' => false,
+        ]);
+
+    // Filtered by Taxi category: income 0, expense 350, net -350, total 1, transfers 0
+    $filtered = Livewire::test(ManageTransactions::class)
+        ->filterTable('category_id', $taxiCategory->id);
+
+    expect($filtered->instance()->getSummaryMetrics())
+        ->toMatchArray([
+            'total_count' => 1,
+            'transfers_count' => 0,
+            'net_positive' => false,
+            'net_negative' => true,
+        ])
+        ->and($filtered->instance()->getSummaryMetrics()['expense_primary'])->toContain('350.00')
+        ->and($filtered->instance()->getSummaryMetrics()['net_formatted'])->toContain('-350.00');
+});

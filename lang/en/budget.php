@@ -130,6 +130,8 @@ return [
         'add_short' => 'Add',
         'created_notification' => 'Transaction added',
         'note_placeholder' => 'e.g. coffee, groceries, taxi...',
+        'summary_count' => 'Transactions',
+        'summary_transfers' => 'Transfers: :count',
         'search_placeholder' => 'Search by note, account, or category...',
         'filter_uncategorized' => 'Uncategorized',
         'filter_period' => 'Period',

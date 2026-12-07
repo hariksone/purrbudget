@@ -130,6 +130,8 @@ return [
         'add_short' => 'Додати',
         'created_notification' => 'Транзакцію додано',
         'note_placeholder' => 'Наприклад: кава, АТБ, таксі...',
+        'summary_count' => 'Операцій',
+        'summary_transfers' => 'Переказів: :count',
         'search_placeholder' => 'Пошук за нотаткою, рахунком або категорією...',
         'filter_uncategorized' => 'Без категорії',
         'filter_period' => 'Період',
