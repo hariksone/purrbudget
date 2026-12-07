@@ -81,6 +81,7 @@ test('transactions timeline supports search and filters including transfer desti
     $this->actingAs($user);
 
     Livewire::test(ManageTransactions::class)
+        ->call('applyPeriodPreset', 'all')
         ->searchTable('атб')
         ->assertSee('АТБ продукти')
         ->assertDontSee('Невідома витрата')
@@ -88,6 +89,7 @@ test('transactions timeline supports search and filters including transfer desti
         ->assertDontSee('Зняття готівки');
 
     Livewire::test(ManageTransactions::class)
+        ->call('applyPeriodPreset', 'all')
         ->filterTable('type', 'income')
         ->assertSee('Зарплата серпень')
         ->assertDontSee('АТБ продукти')
@@ -95,6 +97,7 @@ test('transactions timeline supports search and filters including transfer desti
         ->assertDontSee('Зняття готівки');
 
     Livewire::test(ManageTransactions::class)
+        ->call('applyPeriodPreset', 'all')
         ->filterTable('account_id', $cashAccount->id)
         ->assertSee('Невідома витрата')
         ->assertSee('Зняття готівки')
@@ -102,6 +105,7 @@ test('transactions timeline supports search and filters including transfer desti
         ->assertDontSee('Зарплата серпень');
 
     Livewire::test(ManageTransactions::class)
+        ->call('applyPeriodPreset', 'all')
         ->filterTable('uncategorized')
         ->assertSee('Невідома витрата')
         ->assertDontSee('АТБ продукти')

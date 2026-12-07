@@ -60,9 +60,15 @@ test('transactions timeline renders daily subtotals and supports quick period ch
         ->assertSee('mur-day-header', false)
         ->assertSee('350.00');
 
-    // Quick period chip "today" filters out the 2-month-old transaction
+    // Transactions page defaults to current month (hides 2-month-old expense)
     $component = Livewire::test(ManageTransactions::class)
-        ->call('applyPeriodPreset', 'today')
+        ->assertSee('Сьогоднішня кава')
+        ->assertDontSee('Стара витрата');
+
+    expect($component->instance()->activePeriodPreset())->toBe('this_month');
+
+    // Quick period chip "today" keeps today's transactions
+    $component->call('applyPeriodPreset', 'today')
         ->assertSee('Сьогоднішня кава')
         ->assertDontSee('Стара витрата');
 

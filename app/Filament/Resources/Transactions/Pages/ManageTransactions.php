@@ -28,6 +28,28 @@ class ManageTransactions extends ManageRecords
      */
     private ?array $dailySummariesCache = null;
 
+    public function mount(): void
+    {
+        parent::mount();
+
+        $hasPeriodFilter = filled($this->tableFilters['period']['date_from'] ?? null)
+            || filled($this->tableFilters['period']['date_to'] ?? null);
+
+        if (! $hasPeriodFilter) {
+            $timezone = FilamentTimezone::get();
+            $today = now($timezone);
+
+            if (! is_array($this->tableFilters)) {
+                $this->tableFilters = [];
+            }
+
+            $this->tableFilters['period'] = [
+                'date_from' => $today->copy()->startOfMonth()->toDateString(),
+                'date_to' => $today->copy()->endOfMonth()->toDateString(),
+            ];
+        }
+    }
+
     #[On('open-quick-transaction')]
     public function openQuickTransaction(): void
     {
@@ -42,7 +64,7 @@ class ManageTransactions extends ManageRecords
         [$dateFrom, $dateTo] = match ($preset) {
             'today' => [$today->toDateString(), $today->toDateString()],
             'last_7_days' => [$today->copy()->subDays(6)->toDateString(), $today->toDateString()],
-            'this_month' => [$today->copy()->startOfMonth()->toDateString(), $today->toDateString()],
+            'this_month' => [$today->copy()->startOfMonth()->toDateString(), $today->copy()->endOfMonth()->toDateString()],
             'last_month' => [
                 $today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
                 $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString(),
@@ -79,7 +101,7 @@ class ManageTransactions extends ManageRecords
         $presets = [
             'today' => [$today->toDateString(), $today->toDateString()],
             'last_7_days' => [$today->copy()->subDays(6)->toDateString(), $today->toDateString()],
-            'this_month' => [$today->copy()->startOfMonth()->toDateString(), $today->toDateString()],
+            'this_month' => [$today->copy()->startOfMonth()->toDateString(), $today->copy()->endOfMonth()->toDateString()],
             'last_month' => [
                 $today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
                 $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString(),

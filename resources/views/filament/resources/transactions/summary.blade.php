@@ -12,12 +12,12 @@
      * } $summary
      */
     $presets = [
-        'all' => __('budget.transactions.periods.all'),
-        'today' => __('budget.transactions.periods.today'),
-        'last_7_days' => __('budget.transactions.periods.last_7_days'),
         'this_month' => __('budget.transactions.periods.this_month'),
         'last_month' => __('budget.transactions.periods.last_month'),
+        'today' => __('budget.transactions.periods.today'),
+        'last_7_days' => __('budget.transactions.periods.last_7_days'),
         'this_year' => __('budget.transactions.periods.this_year'),
+        'all' => __('budget.transactions.periods.all'),
     ];
 @endphp
 

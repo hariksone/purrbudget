@@ -107,6 +107,7 @@ test('authenticated user sees only own accounts categories and transactions', fu
         'category_id' => $ownCategory->id,
         'created_by' => $user->id,
         'note' => 'Моя транзакція',
+        'happened_at' => now(),
     ]);
 
     Transaction::factory()->create([
@@ -115,6 +116,7 @@ test('authenticated user sees only own accounts categories and transactions', fu
         'category_id' => $otherCategory->id,
         'created_by' => $otherUser->id,
         'note' => 'Чужа транзакція',
+        'happened_at' => now(),
     ]);
 
     $this->actingAs($user)
