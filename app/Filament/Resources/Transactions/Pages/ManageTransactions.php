@@ -143,6 +143,7 @@ class ManageTransactions extends ManageRecords
             'account_id' => $filters['account_id']['value'] ?? null,
             'category_id' => $filters['category_id']['value'] ?? null,
             'uncategorized' => ! empty($filters['uncategorized']['isActive']) ? 1 : null,
+            'analytics' => $filters['analytics']['value'] ?? null,
             'date_from' => $filters['period']['date_from'] ?? null,
             'date_to' => $filters['period']['date_to'] ?? null,
         ], static fn (mixed $value): bool => filled($value));

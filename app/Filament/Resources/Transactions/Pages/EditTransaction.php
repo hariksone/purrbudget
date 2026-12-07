@@ -44,10 +44,22 @@ class EditTransaction extends EditRecord
             return $data;
         }
 
-        return Arr::only($data, [
+        return array_merge([
+            'user_id' => $record->user_id,
+            'account_id' => $record->account_id,
+            'created_by' => $record->created_by,
+            'transfer_destination_account_id' => $record->transfer_destination_account_id,
+            'type' => $record->type,
+            'external_source' => $record->external_source,
+            'external_id' => $record->external_id,
+            'external_payload' => $record->external_payload,
+            'amount' => $record->amount,
+            'destination_amount' => $record->destination_amount,
+            'happened_at' => $record->happened_at,
+        ], Arr::only($data, [
             'category_id',
             'note',
             'exclude_from_analytics',
-        ]);
+        ]));
     }
 }

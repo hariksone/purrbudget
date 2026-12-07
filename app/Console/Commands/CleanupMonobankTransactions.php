@@ -17,9 +17,13 @@ class CleanupMonobankTransactions extends Command
         $stats = $monobankSyncService->cleanupExistingTransactions($dryRun);
         $prefix = $dryRun ? '[Dry run] ' : '';
 
-        $this->info(
-            "{$prefix}Paired transfers: {$stats['paired']}. Excluded from analytics: {$stats['excluded']}. Re-categorized: {$stats['recategorized']}."
-        );
+        $message = "{$prefix}Paired transfers: {$stats['paired']}. Excluded from analytics: {$stats['excluded']}. Re-categorized: {$stats['recategorized']}.";
+
+        if ($stats['repaired_payloads'] > 0) {
+            $message .= " Repaired payloads: {$stats['repaired_payloads']}.";
+        }
+
+        $this->info($message);
 
         return self::SUCCESS;
     }

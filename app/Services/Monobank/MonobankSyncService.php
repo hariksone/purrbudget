@@ -135,7 +135,10 @@ class MonobankSyncService
         return $syncedCount;
     }
 
-    public function shouldAutoExcludeFromAnalytics(?string $note): bool
+    /**
+     * @param  list<string>  $jarNames
+     */
+    public function shouldAutoExcludeFromAnalytics(?string $note, array $jarNames = []): bool
     {
         $normalized = mb_strtolower(trim((string) $note), 'UTF-8');
 
@@ -160,21 +163,65 @@ class MonobankSyncService
             }
         }
 
+        foreach ($jarNames as $jarName) {
+            $normalizedJar = mb_strtolower(trim($jarName), 'UTF-8');
+
+            if ($normalizedJar === '') {
+                continue;
+            }
+
+            if (
+                str_contains($normalized, "поповнення «{$normalizedJar}»")
+                || str_contains($normalized, "зняття «{$normalizedJar}»")
+                || str_contains($normalized, "виплата «{$normalizedJar}»")
+            ) {
+                return true;
+            }
+        }
+
         return false;
     }
 
     /**
-     * Retrospectively pair existing Monobank internal/family transfers,
+     * Retrospectively repair double-encoded payloads, pair existing Monobank
+     * internal/family transfers (including credit-commission transfers),
      * exclude technical migration/jar movements from analytics, and
      * re-categorize generic "Other" / uncategorized Monobank transactions.
      *
-     * @return array{paired: int, excluded: int, recategorized: int}
+     * @return array{paired: int, excluded: int, recategorized: int, repaired_payloads: int}
      */
     public function cleanupExistingTransactions(bool $dryRun = false): array
     {
         $pairedCount = 0;
         $excludedCount = 0;
         $recategorizedCount = 0;
+        $repairedPayloadsCount = 0;
+
+        $jarGoals = SavingsGoal::query()
+            ->where('external_source', 'monobank_jar')
+            ->get(['user_id', 'family_id', 'name']);
+
+        $jarNamesForAccount = static function (?Account $account) use ($jarGoals): array {
+            if (! $account instanceof Account) {
+                return [];
+            }
+
+            return $jarGoals
+                ->filter(static function (SavingsGoal $goal) use ($account): bool {
+                    if ((int) $goal->user_id === (int) $account->user_id) {
+                        return true;
+                    }
+
+                    return $account->family_id !== null
+                        && (int) $goal->family_id === (int) $account->family_id;
+                })
+                ->pluck('name')
+                ->filter(static fn (mixed $name): bool => filled($name))
+                ->map(static fn (mixed $name): string => (string) $name)
+                ->unique()
+                ->values()
+                ->all();
+        };
 
         $transactions = Transaction::query()
             ->where('external_source', 'monobank')
@@ -184,6 +231,23 @@ class MonobankSyncService
             ->orderBy('happened_at')
             ->orderBy('id')
             ->get();
+
+        foreach ($transactions as $transaction) {
+            /** @var Transaction $transaction */
+            if (is_string($transaction->external_payload)) {
+                $decoded = json_decode($transaction->external_payload, true);
+
+                if (is_array($decoded)) {
+                    $repairedPayloadsCount++;
+
+                    if (! $dryRun) {
+                        $transaction->forceFill(['external_payload' => $decoded])->save();
+                    } else {
+                        $transaction->setAttribute('external_payload', $decoded);
+                    }
+                }
+            }
+        }
 
         $expenses = $transactions->where('type', 'expense')->values();
         $incomes = $transactions->where('type', 'income')->values();
@@ -195,12 +259,20 @@ class MonobankSyncService
                 continue;
             }
 
-            if ($this->shouldAutoExcludeFromAnalytics($expense->note)) {
+            $expenseJarNames = $jarNamesForAccount($expense->account);
+
+            if ($this->shouldAutoExcludeFromAnalytics($expense->note, $expenseJarNames)) {
                 continue;
             }
 
+            $expenseAmount = round((float) $expense->amount, 2);
+            $expenseNetAmount = $this->resolveTransferNetAmount(
+                $expenseAmount,
+                is_array($expense->external_payload) ? $expense->external_payload : null,
+            );
+
             $matchedIncome = $incomes
-                ->filter(function (Transaction $income) use ($expense, $consumedIds): bool {
+                ->filter(function (Transaction $income) use ($expense, $expenseAmount, $expenseNetAmount, $consumedIds, $jarNamesForAccount): bool {
                     if (isset($consumedIds[$income->getKey()]) || ! $income->account instanceof Account) {
                         return false;
                     }
@@ -209,7 +281,7 @@ class MonobankSyncService
                         return false;
                     }
 
-                    if ($this->shouldAutoExcludeFromAnalytics($income->note)) {
+                    if ($this->shouldAutoExcludeFromAnalytics($income->note, $jarNamesForAccount($income->account))) {
                         return false;
                     }
 
@@ -225,7 +297,12 @@ class MonobankSyncService
                         return false;
                     }
 
-                    if (abs((float) $income->amount - (float) $expense->amount) >= 0.005) {
+                    $incomeAmount = round((float) $income->amount, 2);
+                    $matchesExact = abs($incomeAmount - $expenseAmount) < 0.005;
+                    $matchesNetAfterCommission = $expenseNetAmount < $expenseAmount
+                        && abs($incomeAmount - $expenseNetAmount) < 0.005;
+
+                    if (! $matchesExact && ! $matchesNetAfterCommission) {
                         return false;
                     }
 
@@ -242,11 +319,15 @@ class MonobankSyncService
             $consumedIds[$matchedIncome->getKey()] = true;
 
             if (! $dryRun) {
+                $incomeAmount = round((float) $matchedIncome->amount, 2);
+                $destinationAmount = abs($incomeAmount - $expenseAmount) >= 0.005 ? $incomeAmount : null;
+
                 $expense->forceFill([
                     'type' => 'transfer',
                     'category_id' => null,
                     'exclude_from_analytics' => false,
                     'transfer_destination_account_id' => $matchedIncome->account_id,
+                    'destination_amount' => $destinationAmount,
                     'paired_external_id' => $matchedIncome->external_id,
                 ])->save();
 
@@ -265,7 +346,9 @@ class MonobankSyncService
                 continue;
             }
 
-            if (! $transaction->exclude_from_analytics && $this->shouldAutoExcludeFromAnalytics($transaction->note)) {
+            $txJarNames = $jarNamesForAccount($transaction->account);
+
+            if (! $transaction->exclude_from_analytics && $this->shouldAutoExcludeFromAnalytics($transaction->note, $txJarNames)) {
                 if (! $dryRun) {
                     $transaction->forceFill(['exclude_from_analytics' => true])->save();
                 }
@@ -324,6 +407,7 @@ class MonobankSyncService
             'paired' => $pairedCount,
             'excluded' => $excludedCount,
             'recategorized' => $recategorizedCount,
+            'repaired_payloads' => $repairedPayloadsCount,
         ];
     }
 
@@ -572,6 +656,22 @@ class MonobankSyncService
             ...$peerAccounts->pluck('user_id')->map(static fn (mixed $id): int => (int) $id)->all(),
         ]));
 
+        $connectedJarNames = SavingsGoal::query()
+            ->where('external_source', 'monobank_jar')
+            ->where(function (Builder $query) use ($account, $peerUserIds): void {
+                $query->whereIn('user_id', $peerUserIds);
+
+                if ($account->family_id !== null) {
+                    $query->orWhere('family_id', $account->family_id);
+                }
+            })
+            ->pluck('name')
+            ->filter(static fn (mixed $name): bool => filled($name))
+            ->map(static fn (mixed $name): string => (string) $name)
+            ->unique()
+            ->values()
+            ->all();
+
         $validStatements = collect($statements)
             ->filter(fn (mixed $item): bool => is_array($item) && isset($item['id'], $item['time'], $item['amount']))
             ->values();
@@ -660,7 +760,7 @@ class MonobankSyncService
                     $statementItem['counterName'] ?? null,
                 ])),
             );
-            $excludeFromAnalytics = $this->shouldAutoExcludeFromAnalytics($note);
+            $excludeFromAnalytics = $this->shouldAutoExcludeFromAnalytics($note, $connectedJarNames);
 
             if ($otherMonobankAccountIds !== [] && $amount > 0 && ! $excludeFromAnalytics) {
                 $transferCandidate = $this->findMatchingTransferCandidate(
@@ -669,6 +769,7 @@ class MonobankSyncService
                     $type,
                     $amount,
                     $happenedAt,
+                    $statementItem,
                 );
 
                 if ($transferCandidate instanceof Transaction) {
@@ -679,6 +780,7 @@ class MonobankSyncService
                         $externalId,
                         $happenedAt,
                         $statementItem,
+                        $amount,
                     );
 
                     $existingByExternalId[(string) $transferCandidate->external_id] = $transferCandidate;
@@ -739,6 +841,7 @@ class MonobankSyncService
     /**
      * @param  list<int>  $peerUserIds
      * @param  list<int>  $otherMonobankAccountIds
+     * @param  array<string, mixed>  $statementItem
      */
     private function findMatchingTransferCandidate(
         array $peerUserIds,
@@ -746,15 +849,18 @@ class MonobankSyncService
         string $incomingType,
         float $amount,
         Carbon $happenedAt,
+        array $statementItem = [],
     ): ?Transaction {
         $oppositeType = $incomingType === 'expense' ? 'income' : 'expense';
+        $incomingNetAmount = $incomingType === 'expense'
+            ? $this->resolveTransferNetAmount($amount, $statementItem)
+            : $amount;
 
         return Transaction::query()
             ->whereIn('user_id', $peerUserIds)
             ->where('external_source', 'monobank')
             ->whereIn('account_id', $otherMonobankAccountIds)
             ->where('type', $oppositeType)
-            ->where('amount', $amount)
             ->where('exclude_from_analytics', false)
             ->whereNull('paired_external_id')
             ->whereBetween('happened_at', [
@@ -762,6 +868,26 @@ class MonobankSyncService
                 $happenedAt->copy()->addSeconds(self::TRANSFER_PAIR_WINDOW_SECONDS),
             ])
             ->get()
+            ->filter(function (Transaction $candidate) use ($incomingType, $amount, $incomingNetAmount): bool {
+                $candidateAmount = round((float) $candidate->amount, 2);
+
+                if (abs($candidateAmount - $amount) < 0.005) {
+                    return true;
+                }
+
+                if ($incomingType === 'expense' && $incomingNetAmount < $amount) {
+                    return abs($candidateAmount - $incomingNetAmount) < 0.005;
+                }
+
+                if ($incomingType === 'income') {
+                    $candidatePayload = is_array($candidate->external_payload) ? $candidate->external_payload : null;
+                    $candidateNet = $this->resolveTransferNetAmount($candidateAmount, $candidatePayload);
+
+                    return $candidateNet < $candidateAmount && abs($candidateNet - $amount) < 0.005;
+                }
+
+                return false;
+            })
             ->sortBy(fn (Transaction $candidate): int => abs($candidate->happened_at->timestamp - $happenedAt->timestamp))
             ->first();
     }
@@ -776,13 +902,18 @@ class MonobankSyncService
         string $incomingExternalId,
         Carbon $incomingHappenedAt,
         array $statementItem,
+        float $incomingAmount,
     ): void {
         if ($incomingType === 'income') {
+            $outgoingAmount = round((float) $candidate->amount, 2);
+            $destinationAmount = abs($incomingAmount - $outgoingAmount) >= 0.005 ? $incomingAmount : null;
+
             $candidate->forceFill([
                 'type' => 'transfer',
                 'category_id' => null,
                 'exclude_from_analytics' => false,
                 'transfer_destination_account_id' => $currentAccount->getKey(),
+                'destination_amount' => $destinationAmount,
                 'paired_external_id' => $incomingExternalId,
             ])->save();
 
@@ -791,6 +922,8 @@ class MonobankSyncService
 
         $destinationAccountId = $candidate->account_id;
         $incomingLegExternalId = (string) $candidate->external_id;
+        $receivedAmount = round((float) $candidate->amount, 2);
+        $destinationAmount = abs($receivedAmount - $incomingAmount) >= 0.005 ? $receivedAmount : null;
 
         $candidate->forceFill([
             'type' => 'transfer',
@@ -800,11 +933,31 @@ class MonobankSyncService
             'created_by' => $currentAccount->user_id,
             'account_id' => $currentAccount->getKey(),
             'transfer_destination_account_id' => $destinationAccountId,
+            'amount' => $incomingAmount,
+            'destination_amount' => $destinationAmount,
             'external_id' => $incomingExternalId,
             'paired_external_id' => $incomingLegExternalId,
             'happened_at' => $incomingHappenedAt,
             'external_payload' => $statementItem,
         ])->save();
+    }
+
+    /**
+     * @param  array<string, mixed>|null  $payload
+     */
+    private function resolveTransferNetAmount(float $amount, ?array $payload): float
+    {
+        if (! is_array($payload) || ! isset($payload['commissionRate']) || ! is_numeric($payload['commissionRate'])) {
+            return round($amount, 2);
+        }
+
+        $commission = round(abs((int) $payload['commissionRate']) / 100, 2);
+
+        if ($commission <= 0) {
+            return round($amount, 2);
+        }
+
+        return max(0.0, round($amount - $commission, 2));
     }
 
     private function resolveImportFrom(Account $account): Carbon

@@ -131,6 +131,12 @@ class TransactionFilterService
                 ->where('transactions.type', '!=', 'transfer');
         }
 
+        if (($filters['analytics'] ?? null) === 'included') {
+            $query->where('transactions.exclude_from_analytics', false);
+        } elseif (($filters['analytics'] ?? null) === 'excluded') {
+            $query->where('transactions.exclude_from_analytics', true);
+        }
+
         $timezone = $user instanceof User
             ? $user->preferredTimezone()
             : (auth()->user() instanceof User ? auth()->user()->preferredTimezone() : User::DEFAULT_TIMEZONE);

@@ -436,6 +436,19 @@ class TransactionResource extends Resource
                     ->query(fn (Builder $query): Builder => $query
                         ->whereNull('transactions.category_id')
                         ->where('transactions.type', '!=', 'transfer')),
+                SelectFilter::make('analytics')
+                    ->label(__('budget.transactions.filter_analytics'))
+                    ->options([
+                        'included' => __('budget.transactions.filter_analytics_included'),
+                        'excluded' => __('budget.transactions.filter_analytics_excluded'),
+                    ])
+                    ->query(function (Builder $query, array $data): Builder {
+                        return match ($data['value'] ?? null) {
+                            'included' => $query->where('transactions.exclude_from_analytics', false),
+                            'excluded' => $query->where('transactions.exclude_from_analytics', true),
+                            default => $query,
+                        };
+                    }),
                 Filter::make('period')
                     ->label(__('budget.transactions.filter_period'))
                     ->schema([

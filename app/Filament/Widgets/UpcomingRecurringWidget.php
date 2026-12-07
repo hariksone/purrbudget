@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets;
 
 use App\Models\RecurringTransaction;
+use App\Models\User;
 use App\Services\Recurring\RecurringTransactionService;
 use Filament\Notifications\Notification;
 use Filament\Widgets\Widget;
@@ -24,10 +25,13 @@ class UpcomingRecurringWidget extends Widget
             return false;
         }
 
+        $user = auth()->user();
+        $timezone = $user instanceof User ? $user->preferredTimezone() : User::DEFAULT_TIMEZONE;
+
         return RecurringTransaction::query()
             ->where('user_id', $userId)
             ->where('is_active', true)
-            ->whereDate('next_run_at', '<=', now()->addDays(30)->toDateString())
+            ->whereDate('next_run_at', '<=', now($timezone)->addDays(30)->toDateString())
             ->exists();
     }
 

@@ -1,10 +1,14 @@
 <?php
 
+use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\Pages\ManageTransactions;
 use App\Filament\Widgets\BudgetOverview;
+use App\Filament\Widgets\CashflowTrendChart;
+use App\Filament\Widgets\ExpensesByCategoryChart;
 use App\Models\Account;
 use App\Models\Budget;
 use App\Models\Category;
+use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Budgets\BudgetProgressService;
@@ -12,6 +16,7 @@ use App\Services\Family\FamilyService;
 use App\Services\Reports\BudgetReportService;
 use App\Support\MoneyFormatter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Livewire\Livewire;
 
 uses(RefreshDatabase::class);
@@ -394,4 +399,210 @@ test('monobank cleanup command pairs legacy family transfers, excludes migration
     $this->artisan('monobank:cleanup-transactions')
         ->expectsOutput('Paired transfers: 0. Excluded from analytics: 0. Re-categorized: 0.')
         ->assertSuccessful();
+});
+
+test('editing a monobank transaction preserves external_payload as array and saves exclude_from_analytics', function () {
+    $user = User::factory()->create();
+    $card = Account::factory()->create([
+        'user_id' => $user->id,
+        'sync_source' => 'monobank',
+        'currency' => 'UAH',
+    ]);
+    $category = Category::factory()->create([
+        'user_id' => $user->id,
+        'type' => 'expense',
+        'name' => 'Обіди',
+    ]);
+
+    $transaction = Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $card->id,
+        'type' => 'expense',
+        'external_source' => 'monobank',
+        'external_id' => 'mono-edit-keep-payload',
+        'amount' => 509.35,
+        'note' => 'Original note',
+        'exclude_from_analytics' => false,
+        'external_payload' => ['id' => 'mono-edit-keep-payload', 'mcc' => 4829, 'commissionRate' => 0],
+    ]);
+
+    $this->actingAs($user);
+
+    Livewire::test(EditTransaction::class, ['record' => $transaction->getRouteKey()])
+        ->fillForm([
+            'category_id' => $category->id,
+            'note' => 'Updated note',
+            'exclude_from_analytics' => true,
+        ])
+        ->call('save')
+        ->assertHasNoFormErrors();
+
+    $fresh = $transaction->fresh();
+
+    expect($fresh->category_id)->toBe($category->id)
+        ->and($fresh->note)->toBe('Updated note')
+        ->and($fresh->exclude_from_analytics)->toBeTrue()
+        ->and($fresh->external_payload)->toBeArray()
+        ->and($fresh->external_payload['mcc'] ?? null)->toBe(4829);
+});
+
+test('monobank commission transfers pair accurately, connected jar top-ups auto-exclude, and double-encoded payloads repair', function () {
+    $owner = User::factory()->create(['name' => 'Igor']);
+    $partner = User::factory()->create(['name' => 'Anna']);
+
+    $familyService = app(FamilyService::class);
+    $family = $familyService->createFamily($owner, 'Мяу');
+    $invite = $familyService->createInvitation($family, $owner, 'editor');
+    $familyService->acceptInvitation($invite, $partner);
+
+    $ownerCard = Account::factory()->create([
+        'user_id' => $owner->id,
+        'family_id' => $family->id,
+        'currency' => 'UAH',
+        'sync_source' => 'monobank',
+    ]);
+    $partnerCard = Account::factory()->create([
+        'user_id' => $partner->id,
+        'family_id' => $family->id,
+        'currency' => 'UAH',
+        'sync_source' => 'monobank',
+    ]);
+
+    SavingsGoal::factory()->create([
+        'user_id' => $owner->id,
+        'family_id' => $family->id,
+        'name' => 'Остатки',
+        'external_source' => 'monobank_jar',
+        'external_id' => 'jar-ostatky',
+    ]);
+
+    // Credit-commission transfer: Anna sends 334.88 (commission 12.88), Igor receives 322.00
+    $commOut = Transaction::factory()->create([
+        'user_id' => $partner->id,
+        'account_id' => $partnerCard->id,
+        'type' => 'expense',
+        'external_source' => 'monobank',
+        'external_id' => 'comm-out-1',
+        'amount' => 334.88,
+        'note' => 'Переказ на картку',
+        'external_payload' => ['amount' => -33488, 'commissionRate' => 1288, 'mcc' => 4829],
+        'happened_at' => '2026-11-30 13:06:40',
+    ]);
+    $commIn = Transaction::factory()->create([
+        'user_id' => $owner->id,
+        'account_id' => $ownerCard->id,
+        'type' => 'income',
+        'external_source' => 'monobank',
+        'external_id' => 'comm-in-1',
+        'amount' => 322.00,
+        'note' => 'З Чорної картки',
+        'external_payload' => ['amount' => 32200, 'commissionRate' => 0, 'mcc' => 4829],
+        'happened_at' => '2026-11-30 13:06:40',
+    ]);
+
+    // Connected jar top-up without the word "банки"
+    $jarTopUp = Transaction::factory()->create([
+        'user_id' => $owner->id,
+        'account_id' => $ownerCard->id,
+        'type' => 'expense',
+        'external_source' => 'monobank',
+        'external_id' => 'jar-topup-1',
+        'amount' => 10.00,
+        'note' => 'Поповнення «Остатки»',
+        'happened_at' => '2026-11-30 13:07:04',
+    ]);
+
+    // Double-encoded payload transaction
+    $corruptedTx = Transaction::factory()->create([
+        'user_id' => $partner->id,
+        'account_id' => $partnerCard->id,
+        'type' => 'expense',
+        'external_source' => 'monobank',
+        'external_id' => 'double-json-1',
+        'amount' => 509.35,
+        'note' => '516874******0363',
+        'happened_at' => '2026-12-06 15:18:53',
+    ]);
+    DB::table('transactions')
+        ->where('id', $corruptedTx->id)
+        ->update(['external_payload' => json_encode(json_encode(['id' => 'double-json-1', 'mcc' => 4829]))]);
+
+    $this->artisan('monobank:cleanup-transactions')
+        ->expectsOutput('Paired transfers: 1. Excluded from analytics: 1. Re-categorized: 0. Repaired payloads: 1.')
+        ->assertSuccessful();
+
+    expect($commOut->fresh()->type)->toBe('transfer')
+        ->and((int) $commOut->fresh()->transfer_destination_account_id)->toBe($ownerCard->id)
+        ->and((float) $commOut->fresh()->amount)->toBe(334.88)
+        ->and((float) $commOut->fresh()->destination_amount)->toBe(322.0)
+        ->and($commOut->fresh()->paired_external_id)->toBe('comm-in-1')
+        ->and(Transaction::query()->whereKey($commIn->id)->exists())->toBeFalse()
+        ->and($jarTopUp->fresh()->exclude_from_analytics)->toBeTrue()
+        ->and($corruptedTx->fresh()->external_payload)->toBeArray()
+        ->and($corruptedTx->fresh()->external_payload['mcc'] ?? null)->toBe(4829);
+});
+
+test('dashboard widgets attribute midnight kyiv transactions to the correct local month', function () {
+    $user = User::factory()->create([
+        'locale' => 'uk',
+        'timezone' => 'Europe/Kyiv',
+        'base_currency' => 'UAH',
+    ]);
+    $account = Account::factory()->create([
+        'user_id' => $user->id,
+        'currency' => 'UAH',
+    ]);
+    $category = Category::factory()->create([
+        'user_id' => $user->id,
+        'type' => 'expense',
+        'name' => 'Нічне таксі',
+    ]);
+
+    // 2026-11-30 22:30:00 UTC === 2026-12-01 00:30:00 Europe/Kyiv (belongs in December!)
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'category_id' => $category->id,
+        'type' => 'expense',
+        'amount' => 432.10,
+        'happened_at' => '2026-11-30 22:30:00',
+    ]);
+
+    $this->actingAs($user);
+
+    $filters = [
+        'date_from' => '2026-12-01',
+        'date_to' => '2026-12-31',
+    ];
+
+    Livewire::test(BudgetOverview::class, ['pageFilters' => $filters])
+        ->assertSee(MoneyFormatter::format(432.10, 'UAH'));
+
+    $chart = new class extends ExpensesByCategoryChart
+    {
+        public function exposedData(): array
+        {
+            return $this->getData();
+        }
+    };
+    $chart->filters = $filters;
+    $chartData = $chart->exposedData();
+
+    expect($chartData['labels'])->toContain('Нічне таксі')
+        ->and($chartData['datasets'][0]['data'])->toContain(432.1);
+
+    $trend = new class extends CashflowTrendChart
+    {
+        public function exposedData(): array
+        {
+            return $this->getData();
+        }
+    };
+    $trend->filters = $filters;
+    $trendData = $trend->exposedData();
+
+    // Last bucket (December 2026) has 432.1, November bucket has 0.0
+    $expensesSeries = $trendData['datasets'][1]['data'];
+    expect(end($expensesSeries))->toBe(432.1)
+        ->and($expensesSeries[count($expensesSeries) - 2])->toBe(0.0);
 });
