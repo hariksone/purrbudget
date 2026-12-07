@@ -3,6 +3,7 @@
 namespace App\Filament\Widgets;
 
 use App\Models\Budget;
+use App\Models\User;
 use App\Services\Budgets\BudgetProgressService;
 use App\Services\Family\FamilyAccessService;
 use Carbon\Carbon;
@@ -56,14 +57,16 @@ class BudgetsProgressOverview extends Widget
         }
 
         $filters = $this->filters ?? [];
+        $authUser = auth()->user();
+        $timezone = $authUser instanceof User ? $authUser->preferredTimezone() : User::DEFAULT_TIMEZONE;
 
         $periodStart = filled($filters['date_from'] ?? null)
-            ? Carbon::parse($filters['date_from'])
-            : now()->startOfMonth();
+            ? Carbon::parse((string) $filters['date_from'], $timezone)->startOfDay()->utc()
+            : now($timezone)->startOfMonth()->utc();
 
         $periodEnd = filled($filters['date_to'] ?? null)
-            ? Carbon::parse($filters['date_to'])
-            : $periodStart->copy()->endOfMonth();
+            ? Carbon::parse((string) $filters['date_to'], $timezone)->endOfDay()->utc()
+            : $periodStart->copy()->timezone($timezone)->endOfMonth()->utc();
 
         $accountId = filled($filters['account_id'] ?? null) ? (int) $filters['account_id'] : null;
         $categoryId = filled($filters['category_id'] ?? null) ? (int) $filters['category_id'] : null;

@@ -118,11 +118,13 @@ class BudgetReportService
             ->values()
             ->all();
 
+        $budgetMonthAnchor = $to->copy()->timezone($timezone);
+
         $budgetAlerts = $this->budgetProgressService
             ->progressForUser(
                 $user,
-                $from->copy()->timezone($timezone)->startOfMonth()->utc(),
-                $to->copy()->timezone($timezone)->endOfMonth()->utc(),
+                $budgetMonthAnchor->copy()->startOfMonth()->utc(),
+                $budgetMonthAnchor->copy()->endOfMonth()->utc(),
             )
             ->filter(fn (array $item): bool => in_array($item['status'], ['warning', 'exceeded'], true))
             ->map(fn (array $item): array => [

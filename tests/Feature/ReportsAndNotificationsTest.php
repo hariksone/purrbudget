@@ -8,6 +8,7 @@ use App\Models\Budget;
 use App\Models\Category;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Reports\BudgetReportService;
 use App\Services\Reports\NotificationDispatchService;
 use Carbon\Carbon;
 use Illuminate\Console\Scheduling\Schedule;
@@ -231,6 +232,91 @@ test('manual send-now report or a previous Friday report does not block Monday s
 
     // Next minute on the same Monday does not double-send
     expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 05:01:00', 'UTC')))->toBe(0);
+});
+
+test('cross-month weekly report evaluates monthly budget alerts only for the report end month in user timezone', function () {
+    $user = User::factory()->create([
+        'locale' => 'uk',
+        'timezone' => 'Europe/Kyiv',
+        'base_currency' => 'UAH',
+    ]);
+
+    $account = Account::factory()->create([
+        'user_id' => $user->id,
+        'currency' => 'UAH',
+    ]);
+
+    $taxi = Category::factory()->create([
+        'user_id' => $user->id,
+        'name' => 'Таксі',
+        'type' => 'expense',
+    ]);
+
+    Budget::factory()->create([
+        'user_id' => $user->id,
+        'category_id' => $taxi->id,
+        'amount' => 5000,
+        'currency' => 'UAH',
+        'month' => '2026-12',
+        'is_active' => true,
+    ]);
+
+    // November expenses (including Nov 30 at 20:00 Kyiv = 18:00 UTC) must NOT count toward December's monthly budget
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'category_id' => $taxi->id,
+        'type' => 'expense',
+        'amount' => 2500,
+        'happened_at' => '2026-11-15 10:00:00',
+    ]);
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'category_id' => $taxi->id,
+        'type' => 'expense',
+        'amount' => 500,
+        'happened_at' => '2026-11-30 18:00:00',
+    ]);
+
+    // December expense inside weekly report 30.11.2026 – 06.12.2026 (64% of 5000 -> ok, no alert)
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'category_id' => $taxi->id,
+        'type' => 'expense',
+        'amount' => 3191,
+        'happened_at' => '2026-12-03 10:00:00',
+    ]);
+
+    $summary = app(BudgetReportService::class)->buildSummary(
+        $user,
+        Carbon::parse('2026-11-30 00:00:00', 'Europe/Kyiv'),
+        Carbon::parse('2026-12-06 23:59:59', 'Europe/Kyiv'),
+    );
+
+    // Total Taxi in week (Nov 30 + Dec 3) is 3691, while December budget spent is only 3191 (64% -> no alert!)
+    expect($summary['budget_alerts'])->toBeEmpty();
+
+    // Add another 1000 UAH in December -> 4191 / 5000 = 83.8% -> warning alert for December only (not 7191!)
+    Transaction::factory()->create([
+        'user_id' => $user->id,
+        'account_id' => $account->id,
+        'category_id' => $taxi->id,
+        'type' => 'expense',
+        'amount' => 1000,
+        'happened_at' => '2026-12-05 10:00:00',
+    ]);
+
+    $summaryWithAlert = app(BudgetReportService::class)->buildSummary(
+        $user,
+        Carbon::parse('2026-11-30 00:00:00', 'Europe/Kyiv'),
+        Carbon::parse('2026-12-06 23:59:59', 'Europe/Kyiv'),
+    );
+
+    expect($summaryWithAlert['budget_alerts'])->toHaveCount(1)
+        ->and($summaryWithAlert['budget_alerts'][0]['status'])->toBe('warning')
+        ->and($summaryWithAlert['budget_alerts'][0]['spent_formatted'])->toContain('4 191.00');
 });
 
 test('user can configure both weekly and daily reports with separate send times in profile settings', function () {

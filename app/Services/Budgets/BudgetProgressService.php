@@ -36,9 +36,24 @@ class BudgetProgressService
         string $scope = 'all',
     ): Collection {
         $userId = $user instanceof User ? (int) $user->getKey() : $user;
-        $start = ($periodStart ?? now()->startOfMonth())->copy()->startOfDay();
-        $end = ($periodEnd ?? $start->copy()->endOfMonth())->copy()->endOfDay();
-        $targetMonth = $start->format('Y-m');
+        $userModel = $user instanceof User ? $user : User::query()->find($userId);
+        $timezone = $userModel?->preferredTimezone() ?? User::DEFAULT_TIMEZONE;
+
+        $start = $periodStart !== null
+            ? $periodStart->copy()->utc()
+            : now($timezone)->startOfMonth()->utc();
+
+        if ($periodEnd !== null) {
+            $end = $periodEnd->copy()->utc();
+
+            if ($end->format('H:i:s') === '00:00:00') {
+                $end->endOfDay();
+            }
+        } else {
+            $end = $start->copy()->timezone($timezone)->endOfMonth()->utc();
+        }
+
+        $targetMonth = $start->copy()->timezone($timezone)->format('Y-m');
 
         $budgets = $this->familyAccessService
             ->accessibleBudgetsQuery($userId, $scope)
