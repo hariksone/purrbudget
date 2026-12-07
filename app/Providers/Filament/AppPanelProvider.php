@@ -71,6 +71,10 @@ class AppPanelProvider extends PanelProvider
             ->registration()
             ->darkMode(true)
             ->renderHook(
+                PanelsRenderHook::HEAD_START,
+                fn (): string => view('filament.components.privacy-mode-head')->render(),
+            )
+            ->renderHook(
                 PanelsRenderHook::HEAD_END,
                 fn (): string => view('filament.components.pwa-head')->render()
                     .view('filament.components.timeline-density-styles')->render(),

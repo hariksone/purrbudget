@@ -43,14 +43,97 @@
     background-color: rgba(24, 28, 24, 0.88) !important;
 }
 
-/* Locale switcher polish */
+/* Locale switcher & Privacy Mode toggle polish */
 .mur-locale-switcher {
     position: absolute;
     top: 0;
     bottom: 0;
     display: flex;
     align-items: center;
+    gap: 8px;
     z-index: 20;
+}
+
+.mur-locale-dropdown {
+    position: relative;
+    display: flex;
+    align-items: center;
+}
+
+.mur-privacy-trigger {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border-radius: 9999px;
+    border: 1px solid var(--mur-border);
+    background: var(--mur-surface-soft);
+    color: var(--mur-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease, box-shadow 150ms ease;
+}
+
+.mur-privacy-trigger:hover {
+    background: var(--mur-surface-hover);
+    border-color: var(--mur-border-strong);
+    color: var(--mur-text);
+}
+
+.mur-privacy-trigger:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px var(--mur-brand-soft);
+    border-color: var(--mur-brand);
+}
+
+.mur-privacy-icon {
+    width: 18px;
+    height: 18px;
+}
+
+.mur-privacy-icon--hidden {
+    display: none;
+}
+
+html.mur-privacy-mode .mur-privacy-trigger {
+    background: var(--mur-brand-soft);
+    border-color: var(--mur-border-strong);
+    color: var(--mur-brand);
+}
+
+html.mur-privacy-mode .mur-privacy-icon--visible {
+    display: none;
+}
+
+html.mur-privacy-mode .mur-privacy-icon--hidden {
+    display: block;
+}
+
+/* Privacy Mode — strictly blurred monetary values (Light & Dark Mode) */
+html.mur-privacy-mode .mur-sensitive,
+html.mur-privacy-mode .fi-wi-stats-overview-stat-value,
+html.mur-privacy-mode .fi-wi-stats-overview-stat-description,
+html.mur-privacy-mode .mur-accounts-widget__amount,
+html.mur-privacy-mode .mur-accounts-widget__limit,
+html.mur-privacy-mode .mur-budgets-widget__meta,
+html.mur-privacy-mode .mur-goals-widget__meta,
+html.mur-privacy-mode .mur-recurring-widget__amount,
+html.mur-privacy-mode .mur-day-header__totals,
+html.mur-privacy-mode .mur-tx-row__amount {
+    filter: blur(7px) !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    transition: filter 160ms ease;
+}
+
+html.mur-privacy-mode .fi-wi-chart canvas {
+    filter: blur(8px) !important;
+    pointer-events: none !important;
+    user-select: none !important;
+    -webkit-user-select: none !important;
+    transition: filter 160ms ease;
 }
 
 .mur-locale-trigger {

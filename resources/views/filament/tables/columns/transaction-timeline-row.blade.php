@@ -31,31 +31,32 @@
     $timezone = \Filament\Support\Facades\FilamentTimezone::get();
 
     $metaParts = [
-        $record->happened_at->copy()->timezone($timezone)->format('H:i'),
-        $record->account?->name ?? __('budget.transactions.without_account'),
+        e($record->happened_at->copy()->timezone($timezone)->format('H:i')),
+        e($record->account?->name ?? __('budget.transactions.without_account')),
     ];
 
     if ($record->type === 'transfer') {
-        $destinationMeta = '→ '.$destinationName;
+        $destinationMeta = e('→ '.$destinationName);
 
         if ($record->destination_amount !== null) {
-            $destinationMeta .= ' (+'.\App\Support\MoneyFormatter::format(
+            $formattedDestination = \App\Support\MoneyFormatter::format(
                 $record->destination_amount,
                 $record->transferDestinationAccount?->currency,
-            ).')';
+            );
+            $destinationMeta .= ' <span class="mur-sensitive">(+'.e($formattedDestination).')</span>';
         }
 
         $metaParts[] = $destinationMeta;
     } elseif (filled($record->note)) {
-        $metaParts[] = $categoryLabel;
+        $metaParts[] = e($categoryLabel);
     }
 
     if ($record->account?->family_id !== null && $record->author !== null) {
-        $metaParts[] = $record->author->name;
+        $metaParts[] = e($record->author->name);
     }
 
     if ($record->exclude_from_analytics && $record->type !== 'transfer') {
-        $metaParts[] = __('budget.transactions.excluded_badge');
+        $metaParts[] = e(__('budget.transactions.excluded_badge'));
     }
 
     $formattedAmount = \App\Support\MoneyFormatter::format($record->amount, $record->account?->currency);
@@ -80,7 +81,7 @@
 
         <div class="mur-tx-row__body">
             <p class="mur-tx-row__title">{{ $title }}</p>
-            <p class="mur-tx-row__meta">{{ implode(' · ', $metaParts) }}</p>
+            <p class="mur-tx-row__meta">{!! implode(' · ', $metaParts) !!}</p>
         </div>
     </div>
 

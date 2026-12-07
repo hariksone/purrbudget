@@ -19,6 +19,9 @@ return [
         'yesterday' => 'Yesterday',
         'not_specified' => 'Not specified',
         'money' => ':amount UAH',
+        'privacy_mode' => 'Privacy mode',
+        'privacy_mode_enable' => 'Hide amounts',
+        'privacy_mode_disable' => 'Show amounts',
     ],
     'logo' => [
         'pur' => 'Purr',

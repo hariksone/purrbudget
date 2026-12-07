@@ -40,21 +40,21 @@
     <div class="mur-tx-summary" aria-label="Transactions summary">
         <div class="mur-tx-summary__card">
             <span class="mur-tx-summary__label">{{ __('budget.transaction_types.income') }}</span>
-            <span class="mur-tx-summary__value mur-tx-summary__value--income mur-tabular">
+            <span class="mur-tx-summary__value mur-tx-summary__value--income mur-tabular mur-sensitive">
                 +{{ $summary['income_primary'] }}
             </span>
             @if (filled($summary['income_secondary']))
-                <span class="mur-tx-summary__sub mur-tabular">{{ $summary['income_secondary'] }}</span>
+                <span class="mur-tx-summary__sub mur-tabular mur-sensitive">{{ $summary['income_secondary'] }}</span>
             @endif
         </div>
 
         <div class="mur-tx-summary__card">
             <span class="mur-tx-summary__label">{{ __('budget.transaction_types.expense') }}</span>
-            <span class="mur-tx-summary__value mur-tx-summary__value--expense mur-tabular">
+            <span class="mur-tx-summary__value mur-tx-summary__value--expense mur-tabular mur-sensitive">
                 -{{ $summary['expense_primary'] }}
             </span>
             @if (filled($summary['expense_secondary']))
-                <span class="mur-tx-summary__sub mur-tabular">{{ $summary['expense_secondary'] }}</span>
+                <span class="mur-tx-summary__sub mur-tabular mur-sensitive">{{ $summary['expense_secondary'] }}</span>
             @endif
         </div>
 
@@ -63,6 +63,7 @@
             <span @class([
                 'mur-tx-summary__value',
                 'mur-tabular',
+                'mur-sensitive',
                 'mur-tx-summary__value--income' => $summary['net_positive'],
                 'mur-tx-summary__value--expense' => $summary['net_negative'],
             ])>

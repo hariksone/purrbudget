@@ -150,6 +150,7 @@ class RecurringTransactionResource extends Resource
                 TextColumn::make('amount')
                     ->label(__('budget.common.amount'))
                     ->alignEnd()
+                    ->extraCellAttributes(['class' => 'mur-sensitive'])
                     ->formatStateUsing(fn ($state, RecurringTransaction $record): string => MoneyFormatter::format($state, $record->account?->currency))
                     ->sortable(),
                 TextColumn::make('frequency')

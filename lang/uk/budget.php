@@ -19,6 +19,9 @@ return [
         'yesterday' => 'Вчора',
         'not_specified' => 'Не вказано',
         'money' => ':amount грн',
+        'privacy_mode' => 'Приватний режим',
+        'privacy_mode_enable' => 'Сховати суми',
+        'privacy_mode_disable' => 'Показати суми',
     ],
     'logo' => [
         'pur' => 'Мур',

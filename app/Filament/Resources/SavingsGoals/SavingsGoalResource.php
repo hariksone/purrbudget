@@ -141,6 +141,7 @@ class SavingsGoalResource extends Resource
                 TextColumn::make('current_amount')
                     ->label(__('budget.savings_goals.current_amount'))
                     ->alignEnd()
+                    ->extraCellAttributes(['class' => 'mur-sensitive'])
                     ->state(fn (SavingsGoal $record): string => MoneyFormatter::format(
                         $record->effectiveCurrentAmount(),
                         $record->effectiveCurrency(),
@@ -148,6 +149,7 @@ class SavingsGoalResource extends Resource
                 TextColumn::make('target_amount')
                     ->label(__('budget.savings_goals.target_amount'))
                     ->alignEnd()
+                    ->extraCellAttributes(['class' => 'mur-sensitive'])
                     ->state(fn (SavingsGoal $record): string => MoneyFormatter::format(
                         $record->target_amount,
                         $record->effectiveCurrency(),

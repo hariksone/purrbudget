@@ -152,6 +152,7 @@ class BudgetResource extends Resource
                 TextColumn::make('amount')
                     ->label(__('budget.budgets.limit_amount'))
                     ->alignEnd()
+                    ->extraCellAttributes(['class' => 'mur-sensitive'])
                     ->formatStateUsing(fn ($state, Budget $record): string => MoneyFormatter::format($state, $record->currency))
                     ->sortable(),
                 TextColumn::make('month')

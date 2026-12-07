@@ -116,6 +116,7 @@ class AccountResource extends Resource
                 TextColumn::make('balance')
                     ->label(__('budget.common.balance'))
                     ->alignEnd()
+                    ->extraCellAttributes(['class' => 'mur-sensitive'])
                     ->description(function (Account $record): ?string {
                         if ($record->sync_source !== 'monobank' || (float) $record->credit_limit <= 0) {
                             return null;
