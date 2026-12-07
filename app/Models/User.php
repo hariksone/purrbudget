@@ -43,6 +43,7 @@ use Laravel\Passkeys\PasskeyAuthenticatable;
     'daily_report_send_time',
     'notify_budget_alerts',
     'notify_monobank_failures',
+    'notify_monobank_transactions',
     'last_report_sent_at',
     'last_daily_report_sent_at',
 ])]
@@ -274,6 +275,7 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
             'daily_report_enabled' => 'boolean',
             'notify_budget_alerts' => 'boolean',
             'notify_monobank_failures' => 'boolean',
+            'notify_monobank_transactions' => 'boolean',
             'last_report_sent_at' => 'datetime',
             'last_daily_report_sent_at' => 'datetime',
         ];

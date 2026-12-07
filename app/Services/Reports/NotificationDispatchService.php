@@ -233,6 +233,79 @@ class NotificationDispatchService
         $this->telegramClient->sendMessage((string) $user->telegram_chat_id, e($alert));
     }
 
+    public function notifyMonobankTransaction(Transaction $transaction): void
+    {
+        if (! in_array($transaction->type, ['expense', 'income'], true)) {
+            return;
+        }
+
+        $transaction->loadMissing(['user', 'account', 'category']);
+        $user = $transaction->user;
+
+        if (
+            ! $user instanceof User
+            || ! $user->notify_monobank_transactions
+            || ! $user->hasTelegramLinked()
+            || ! $this->telegramClient->isConfigured()
+        ) {
+            return;
+        }
+
+        $dedupeKey = "monobank:tx-push:{$transaction->getKey()}";
+
+        if (! Cache::add($dedupeKey, true, now()->addDay())) {
+            return;
+        }
+
+        $this->withLocale($user->preferredLocale(), function () use ($transaction, $user): void {
+            $this->telegramClient->sendMessage(
+                (string) $user->telegram_chat_id,
+                $this->formatMonobankTransactionMessage($transaction),
+                replyMarkup: [
+                    'inline_keyboard' => [
+                        [
+                            [
+                                'text' => __('budget.telegram.btn_change_category'),
+                                'callback_data' => "tx:cat:{$transaction->getKey()}:0",
+                            ],
+                        ],
+                    ],
+                ],
+            );
+        });
+    }
+
+    public function formatMonobankTransactionMessage(Transaction $transaction): string
+    {
+        $transaction->loadMissing(['account', 'category']);
+        $account = $transaction->account;
+        $currency = $account?->currency ?? 'UAH';
+        $isIncome = $transaction->type === 'income';
+        $icon = $isIncome ? '💰' : '💳';
+        $sign = $isIncome ? '+' : '-';
+
+        $headline = "{$icon} <b>{$sign}".e(MoneyFormatter::format($transaction->amount, $currency)).'</b>';
+
+        if (filled($transaction->note)) {
+            $headline .= ' · '.e((string) $transaction->note);
+        }
+
+        $categoryName = $transaction->category?->display_name ?? __('budget.categories.without_category');
+        $metaLine = e(__('budget.categories.single')).': <b>'.e($categoryName).'</b>';
+
+        if ($account instanceof Account) {
+            $metaLine .= ' · '.e($account->name);
+        }
+
+        $lines = [$headline, $metaLine];
+
+        if ($account instanceof Account) {
+            $lines[] = e(__('budget.common.balance')).': <b>'.e(MoneyFormatter::format($account->balance, $account->currency)).'</b>';
+        }
+
+        return implode("\n", $lines);
+    }
+
     /**
      * @return array{0: Carbon, 1: Carbon}
      */

@@ -47,6 +47,43 @@ class TelegramClient
     }
 
     /**
+     * @param  array<string, mixed>|null  $replyMarkup
+     */
+    public function editMessageText(
+        string|int $chatId,
+        int $messageId,
+        string $text,
+        string $parseMode = 'HTML',
+        ?array $replyMarkup = null,
+    ): bool {
+        $token = config('services.telegram.bot_token');
+
+        if (blank($token)) {
+            return false;
+        }
+
+        $payload = [
+            'chat_id' => (string) $chatId,
+            'message_id' => $messageId,
+            'text' => $text,
+            'parse_mode' => $parseMode,
+            'disable_web_page_preview' => true,
+        ];
+
+        if ($replyMarkup !== null) {
+            $payload['reply_markup'] = $replyMarkup;
+        }
+
+        $response = Http::baseUrl($this->baseUrl((string) $token))
+            ->acceptJson()
+            ->connectTimeout(5)
+            ->timeout(15)
+            ->post('/editMessageText', $payload);
+
+        return $response->successful();
+    }
+
+    /**
      * @return array<string, mixed>
      */
     public function setWebhook(string $url, ?string $secretToken = null): array

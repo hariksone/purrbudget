@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\RequestException;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Number;
 use RuntimeException;
 use Throwable;
@@ -96,6 +97,42 @@ class MonobankSyncService
         $this->applyJarSnapshot($goal, $jar);
 
         return $goal->fresh();
+    }
+
+    /**
+     * Sync multiple Monobank jars that share a single API token in one client-info request.
+     *
+     * @param  Collection<int, SavingsGoal>  $goals
+     */
+    public function syncJarsByToken(string $token, Collection $goals): int
+    {
+        if (blank($token) || $goals->isEmpty()) {
+            return 0;
+        }
+
+        $clientInfo = $this->monobankClient->clientInfo($token);
+        $jarsById = collect($clientInfo['jars'] ?? [])
+            ->filter(fn (mixed $jar): bool => is_array($jar) && filled($jar['id'] ?? null))
+            ->keyBy(fn (array $jar): string => (string) $jar['id']);
+
+        $syncedCount = 0;
+
+        foreach ($goals as $goal) {
+            if ($goal->external_source !== 'monobank_jar' || blank($goal->external_id)) {
+                continue;
+            }
+
+            $jar = $jarsById->get((string) $goal->external_id);
+
+            if (! is_array($jar)) {
+                continue;
+            }
+
+            $this->applyJarSnapshot($goal, $jar);
+            $syncedCount++;
+        }
+
+        return $syncedCount;
     }
 
     /**
@@ -233,6 +270,8 @@ class MonobankSyncService
             $account->forceFill($accountAttributes)->save();
 
             foreach ($result['created_transactions'] as $createdTransaction) {
+                $createdTransaction->setRelation('account', $account);
+                $this->notificationDispatchService->notifyMonobankTransaction($createdTransaction);
                 $this->notificationDispatchService->notifyBudgetAlertForTransaction($createdTransaction);
             }
 

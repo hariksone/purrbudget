@@ -22,6 +22,7 @@ class SetTelegramWebhook extends Command
             ['command' => 'balance', 'description' => 'Account balances'],
             ['command' => 'budgets', 'description' => 'Monthly budgets'],
             ['command' => 'goals', 'description' => 'Savings goals'],
+            ['command' => 'last', 'description' => 'Recent transactions'],
             ['command' => 'report', 'description' => 'Financial report'],
             ['command' => 'help', 'description' => 'Quick logging & commands'],
         ]);
@@ -30,6 +31,7 @@ class SetTelegramWebhook extends Command
             ['command' => 'balance', 'description' => 'Баланс рахунків'],
             ['command' => 'budgets', 'description' => 'Бюджети на місяць'],
             ['command' => 'goals', 'description' => 'Цілі накопичень'],
+            ['command' => 'last', 'description' => 'Останні транзакції'],
             ['command' => 'report', 'description' => 'Фінансовий звіт'],
             ['command' => 'help', 'description' => 'Швидкий запис і команди'],
         ], languageCode: 'uk');

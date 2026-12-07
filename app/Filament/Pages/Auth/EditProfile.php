@@ -148,6 +148,9 @@ class EditProfile extends BaseEditProfile
                             ->label(__('budget.reports.budget_alerts_enabled')),
                         Toggle::make('notify_monobank_failures')
                             ->label(__('budget.reports.monobank_failures_enabled')),
+                        Toggle::make('notify_monobank_transactions')
+                            ->label(__('budget.reports.monobank_transactions_enabled'))
+                            ->helperText(__('budget.reports.monobank_transactions_help')),
                     ]),
             ]);
     }
