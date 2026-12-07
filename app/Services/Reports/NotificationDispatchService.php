@@ -65,7 +65,11 @@ class NotificationDispatchService
                 );
             }
 
-            if (($emailSent || $telegramSent) && in_array($sentAtColumn, ['last_report_sent_at', 'last_daily_report_sent_at'], true)) {
+            if (
+                ! $force
+                && ($emailSent || $telegramSent)
+                && in_array($sentAtColumn, ['last_report_sent_at', 'last_daily_report_sent_at'], true)
+            ) {
                 $user->forceFill([$sentAtColumn => ($sentAt ?? now())->copy()->utc()])->saveQuietly();
             }
 
@@ -405,7 +409,7 @@ class NotificationDispatchService
         }
 
         return $lastSentLocal === null
-            || $lastSentLocal->lt($localNow->copy()->subDays(6));
+            || $lastSentLocal->lt($localNow->copy()->startOfDay());
     }
 
     private function isDailyReportDue(User $user, Carbon $now): bool

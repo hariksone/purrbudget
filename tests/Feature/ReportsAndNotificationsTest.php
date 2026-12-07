@@ -192,6 +192,47 @@ test('user can receive both weekly and daily reports at different times without 
     expect($service->dispatchScheduledReports(Carbon::parse('2026-12-08 19:30:00', 'UTC')))->toBe(2);
 });
 
+test('manual send-now report or a previous Friday report does not block Monday scheduled weekly report', function () {
+    config([
+        'services.telegram.bot_token' => 'bot-token',
+    ]);
+
+    Http::fake([
+        'https://api.telegram.org/*' => Http::response(['ok' => true]),
+    ]);
+
+    $user = User::factory()->create([
+        'locale' => 'uk',
+        'timezone' => 'Europe/Kyiv',
+        'telegram_id' => '505001',
+        'telegram_chat_id' => '505001',
+        'telegram_reports_enabled' => true,
+        'email_reports_enabled' => false,
+        'report_frequency' => 'weekly',
+        'report_send_time' => '07:00',
+        // Simulates a manual report previously recorded on Friday Dec 4
+        'last_report_sent_at' => Carbon::parse('2026-12-04 12:47:00', 'UTC'),
+    ]);
+
+    $service = app(NotificationDispatchService::class);
+
+    // Manual "Send report now" on Monday 06:50 Kyiv does NOT overwrite last_report_sent_at
+    $manualResult = $service->sendReportToUser(
+        $user,
+        force: true,
+        sentAt: Carbon::parse('2026-12-07 04:50:00', 'UTC'),
+    );
+
+    expect($manualResult['telegram'])->toBeTrue()
+        ->and($user->fresh()->last_report_sent_at?->toIso8601String())->toBe('2026-12-04T12:47:00+00:00');
+
+    // Scheduled weekly report on Monday 07:00 Kyiv (05:00 UTC) MUST still be sent
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 05:00:00', 'UTC')))->toBe(1);
+
+    // Next minute on the same Monday does not double-send
+    expect($service->dispatchScheduledReports(Carbon::parse('2026-12-07 05:01:00', 'UTC')))->toBe(0);
+});
+
 test('user can configure both weekly and daily reports with separate send times in profile settings', function () {
     $user = User::factory()->create([
         'base_currency' => 'UAH',
