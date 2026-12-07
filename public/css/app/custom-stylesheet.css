@@ -302,6 +302,58 @@
     }
 }
 
+/* Quick period preset chips (Transactions & Dashboard) */
+.mur-tx-toolbar-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+}
+
+.mur-period-chips {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+}
+
+.mur-period-chips::-webkit-scrollbar {
+    display: none;
+}
+
+.mur-period-chip {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    height: 32px;
+    padding: 0 13px;
+    border-radius: 9999px;
+    border: 1px solid var(--mur-border);
+    background: var(--mur-surface);
+    color: var(--mur-muted);
+    font-size: 13px;
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.mur-period-chip:hover {
+    background: var(--mur-surface-hover);
+    border-color: var(--mur-border-strong);
+    color: var(--mur-text);
+}
+
+.mur-period-chip.is-active {
+    background: var(--mur-brand);
+    border-color: var(--mur-brand);
+    color: #ffffff;
+    font-weight: 600;
+}
+
 /* Transactions listing reactive summary cards */
 .mur-tx-summary {
     display: grid;

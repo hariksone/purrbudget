@@ -2,7 +2,9 @@
 
 namespace App\Filament\Widgets;
 
+use App\Models\RecurringTransaction;
 use App\Models\User;
+use App\Services\Budgets\BudgetProgressService;
 use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Family\FamilyAccessService;
 use App\Support\MoneyFormatter;
@@ -17,6 +19,14 @@ class BudgetOverview extends StatsOverviewWidget
     use InteractsWithPageFilters;
 
     protected static ?int $sort = 2;
+
+    protected function getColumns(): int|array
+    {
+        return [
+            'default' => 2,
+            'lg' => 4,
+        ];
+    }
 
     protected function getStats(): array
     {
@@ -92,15 +102,142 @@ class BudgetOverview extends StatsOverviewWidget
             $expensesStat->descriptionIcon($expensesTrend['icon'])->descriptionColor($expensesTrend['color']);
         }
 
+        $safeToSpendStat = $this->buildSafeToSpendStat(
+            $user,
+            $baseCurrency,
+            $scope,
+            $accountFilter,
+            $exchangeService,
+            $ratesToUah,
+        );
+
         return [
             Stat::make(__('budget.dashboard.current_balance'), $balanceDisplay['primary'])
                 ->icon('heroicon-o-wallet')
                 ->description($balanceDisplay['secondary'])
                 ->color('primary')
                 ->extraAttributes(['class' => 'mur-stat-hero']),
+            $safeToSpendStat,
             $incomeStat,
             $expensesStat,
         ];
+    }
+
+    /**
+     * @param  array<string, float>  $ratesToUah
+     */
+    private function buildSafeToSpendStat(
+        ?User $user,
+        string $baseCurrency,
+        string $scope,
+        mixed $accountFilter,
+        CurrencyExchangeService $exchangeService,
+        array $ratesToUah,
+    ): Stat {
+        $userId = $user?->getKey();
+        $timezone = $user instanceof User ? $user->preferredTimezone() : User::DEFAULT_TIMEZONE;
+        $localToday = now($timezone)->startOfDay();
+        $monthEndLocal = $localToday->copy()->endOfMonth()->startOfDay();
+        $daysLeft = max(1, (int) $localToday->diffInDays($monthEndLocal) + 1);
+
+        if ($userId === null) {
+            return Stat::make(__('budget.dashboard.safe_to_spend'), MoneyFormatter::format(0, $baseCurrency))
+                ->icon('heroicon-o-sparkles')
+                ->color('gray');
+        }
+
+        $upcomingRecurring = RecurringTransaction::query()
+            ->where('user_id', $userId)
+            ->where('type', 'expense')
+            ->where('is_active', true)
+            ->whereBetween('next_run_at', [$localToday->toDateString(), $monthEndLocal->toDateString()])
+            ->when(
+                filled($accountFilter),
+                fn (Builder $query): Builder => $query->where('account_id', (int) $accountFilter),
+            )
+            ->with('account:id,currency')
+            ->get();
+
+        $upcomingRecurringBase = 0.0;
+
+        foreach ($upcomingRecurring as $item) {
+            $currency = strtoupper((string) ($item->account?->currency ?: 'UAH'));
+            $converted = $exchangeService->convert((float) $item->amount, $currency, $baseCurrency, $ratesToUah);
+            $upcomingRecurringBase = round($upcomingRecurringBase + ($converted ?? (float) $item->amount), 2);
+        }
+
+        $budgets = app(BudgetProgressService::class)->progressForUser(
+            (int) $userId,
+            $localToday->copy()->startOfMonth()->utc(),
+            $monthEndLocal->copy()->endOfDay()->utc(),
+            filled($accountFilter) ? (int) $accountFilter : null,
+            filled($this->filters['category_id'] ?? null) ? (int) $this->filters['category_id'] : null,
+            $scope,
+        );
+
+        if ($budgets->isNotEmpty()) {
+            $remainingBudgetsBase = 0.0;
+
+            foreach ($budgets as $item) {
+                $remaining = max(0.0, (float) $item['remaining']);
+                $currency = strtoupper((string) ($item['budget']->currency ?: 'UAH'));
+                $converted = $exchangeService->convert($remaining, $currency, $baseCurrency, $ratesToUah);
+                $remainingBudgetsBase = round($remainingBudgetsBase + ($converted ?? $remaining), 2);
+            }
+
+            $safeTotal = max(0.0, round($remainingBudgetsBase - $upcomingRecurringBase, 2));
+            $perDay = round($safeTotal / $daysLeft, 2);
+
+            if ($safeTotal <= 0.0) {
+                return Stat::make(__('budget.dashboard.safe_to_spend'), MoneyFormatter::format(0, $baseCurrency))
+                    ->icon('heroicon-o-exclamation-triangle')
+                    ->color('warning')
+                    ->description(__('budget.dashboard.safe_to_spend_budgets_exhausted', ['days' => $daysLeft]));
+            }
+
+            $description = $upcomingRecurringBase > 0
+                ? __('budget.dashboard.safe_to_spend_from_budgets_with_recurring', [
+                    'days' => $daysLeft,
+                    'recurring' => MoneyFormatter::format($upcomingRecurringBase, $baseCurrency),
+                ])
+                : __('budget.dashboard.safe_to_spend_from_budgets', ['days' => $daysLeft]);
+
+            return Stat::make(__('budget.dashboard.safe_to_spend'), MoneyFormatter::format($perDay, $baseCurrency))
+                ->icon('heroicon-o-sparkles')
+                ->color('primary')
+                ->description($description);
+        }
+
+        $spendableByCurrency = app(FamilyAccessService::class)
+            ->accessibleAccountsQuery($userId, $scope)
+            ->where('accounts.is_archived', false)
+            ->where('accounts.type', '!=', 'savings')
+            ->when(
+                filled($accountFilter),
+                fn (Builder $query): Builder => $query->whereKey($accountFilter),
+            )
+            ->selectRaw('currency, SUM(balance) as total_balance')
+            ->groupBy('currency')
+            ->pluck('total_balance', 'currency')
+            ->all();
+
+        $spendableBase = $exchangeService->convertTotalsToBaseCurrency($spendableByCurrency, $baseCurrency, $ratesToUah)
+            ?? (float) ($spendableByCurrency[$baseCurrency] ?? 0.0);
+
+        $safeTotal = max(0.0, round($spendableBase - $upcomingRecurringBase, 2));
+        $perDay = round($safeTotal / $daysLeft, 2);
+
+        $description = $upcomingRecurringBase > 0
+            ? __('budget.dashboard.safe_to_spend_from_balance_with_recurring', [
+                'days' => $daysLeft,
+                'recurring' => MoneyFormatter::format($upcomingRecurringBase, $baseCurrency),
+            ])
+            : __('budget.dashboard.safe_to_spend_from_balance', ['days' => $daysLeft]);
+
+        return Stat::make(__('budget.dashboard.safe_to_spend'), MoneyFormatter::format($perDay, $baseCurrency))
+            ->icon('heroicon-o-sparkles')
+            ->color('primary')
+            ->description($description);
     }
 
     /**

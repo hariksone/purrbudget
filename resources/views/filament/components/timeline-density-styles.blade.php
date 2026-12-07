@@ -76,4 +76,44 @@
     .dark .ftv-date-secondary {
         color: #a8a29e;
     }
+
+    .ftv-date-button,
+    .ftv-date-primary {
+        width: 100%;
+    }
+
+    .mur-day-header {
+        display: flex;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 12px;
+        width: 100%;
+    }
+
+    .mur-day-header__totals {
+        display: inline-flex;
+        align-items: baseline;
+        gap: 8px;
+        flex-shrink: 0;
+        font-size: 0.8125rem;
+        font-weight: 600;
+        font-variant-numeric: tabular-nums;
+        letter-spacing: -0.015em;
+    }
+
+    .mur-day-header__amount--income {
+        color: #15803d;
+    }
+
+    .dark .mur-day-header__amount--income {
+        color: #4ade80;
+    }
+
+    .mur-day-header__amount--expense {
+        color: #be123c;
+    }
+
+    .dark .mur-day-header__amount--expense {
+        color: #fb7185;
+    }
 </style>

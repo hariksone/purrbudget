@@ -7,8 +7,10 @@ use App\Filament\Resources\Transactions\Pages\EditTransaction;
 use App\Filament\Resources\Transactions\Pages\ManageTransactions;
 use App\Models\Account;
 use App\Models\Category;
+use App\Models\CategoryRule;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Categories\CategoryRuleMatcher;
 use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Family\FamilyAccessService;
 use App\Services\Transactions\TransactionFilterService;
@@ -21,6 +23,7 @@ use Filament\Forms\Components\DatePicker;
 use Filament\Forms\Components\DateTimePicker;
 use Filament\Forms\Components\Select;
 use Filament\Forms\Components\TextInput;
+use Filament\Forms\Components\Toggle;
 use Filament\Forms\Components\ToggleButtons;
 use Filament\Notifications\Notification;
 use Filament\Resources\Resource;
@@ -38,6 +41,7 @@ use Filament\Tables\Grouping\Group;
 use Filament\Tables\Table;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\HtmlString;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\Exists;
 use Illuminate\Validation\Rules\In;
@@ -477,7 +481,7 @@ class TransactionResource extends Resource
                         ->copy()
                         ->timezone(FilamentTimezone::get())
                         ->toDateString())
-                    ->getTitleFromRecordUsing(function (Transaction $record): string {
+                    ->getTitleFromRecordUsing(function (Transaction $record) use ($table): HtmlString {
                         $timezone = FilamentTimezone::get();
                         $date = $record->happened_at->copy()->timezone($timezone);
                         $today = now($timezone);
@@ -486,18 +490,168 @@ class TransactionResource extends Resource
                             : $date->translatedFormat('j M');
 
                         if ($date->isSameDay($today)) {
-                            return __('budget.common.today').' · '.$dateLabel;
+                            $label = __('budget.common.today').' · '.$dateLabel;
+                        } elseif ($date->isSameDay($today->copy()->subDay())) {
+                            $label = __('budget.common.yesterday').' · '.$dateLabel;
+                        } else {
+                            $label = mb_ucfirst($date->translatedFormat('l')).' · '.$dateLabel;
                         }
 
-                        if ($date->isSameDay($today->copy()->subDay())) {
-                            return __('budget.common.yesterday').' · '.$dateLabel;
+                        $totalsHtml = '';
+                        $livewire = $table->getLivewire();
+
+                        if ($livewire instanceof ManageTransactions) {
+                            $dayTotals = $livewire->getDailySummaryForDate($date->toDateString());
+                            $parts = [];
+
+                            if ($dayTotals['income'] > 0) {
+                                $parts[] = '<span class="mur-day-header__amount--income">+'.e(MoneyFormatter::format($dayTotals['income'], $dayTotals['currency'])).'</span>';
+                            }
+
+                            if ($dayTotals['expense'] > 0) {
+                                $parts[] = '<span class="mur-day-header__amount--expense">-'.e(MoneyFormatter::format($dayTotals['expense'], $dayTotals['currency'])).'</span>';
+                            }
+
+                            if ($parts !== []) {
+                                $totalsHtml = '<span class="mur-day-header__totals">'.implode('', $parts).'</span>';
+                            }
                         }
 
-                        return mb_ucfirst($date->translatedFormat('l')).' · '.$dateLabel;
+                        return new HtmlString(
+                            '<span class="mur-day-header"><span>'.e($label).'</span>'.$totalsHtml.'</span>'
+                        );
                     })
                     ->orderQueryUsing(fn (Builder $query): Builder => $query->orderByDesc('happened_at'))
             )
             ->recordActions([
+                Action::make('quickCategory')
+                    ->label(__('budget.transactions.quick_category_action'))
+                    ->icon('heroicon-m-tag')
+                    ->visible(fn (Transaction $record): bool => $record->type !== 'transfer' && static::canEdit($record))
+                    ->modalHeading(__('budget.transactions.quick_category_action'))
+                    ->modalSubmitActionLabel(__('budget.common.save'))
+                    ->modalWidth(Width::Small)
+                    ->fillForm(fn (Transaction $record): array => [
+                        'category_id' => $record->category_id,
+                    ])
+                    ->schema(fn (Transaction $record): array => [
+                        Select::make('category_id')
+                            ->label(__('budget.categories.single'))
+                            ->options(fn (): array => static::categoryOptionsForType($record->type, $record))
+                            ->rule(function () use ($record): Exists {
+                                $rule = Rule::exists('categories', 'id');
+
+                                if ((int) $record->user_id === (int) auth()->id()) {
+                                    $rule->where('user_id', auth()->id());
+                                } else {
+                                    $rule->whereIn('user_id', [auth()->id(), $record->user_id]);
+                                }
+
+                                return $rule;
+                            })
+                            ->searchable(),
+                    ])
+                    ->action(function (Transaction $record, array $data): void {
+                        $record->forceFill([
+                            'category_id' => filled($data['category_id'] ?? null) ? (int) $data['category_id'] : null,
+                        ])->save();
+
+                        Notification::make()
+                            ->title(__('budget.transactions.quick_category_saved'))
+                            ->success()
+                            ->send();
+                    }),
+                Action::make('createRule')
+                    ->label(__('budget.transactions.create_rule_action'))
+                    ->icon('heroicon-m-sparkles')
+                    ->visible(fn (Transaction $record): bool => $record->type !== 'transfer' && static::canEdit($record))
+                    ->modalHeading(__('budget.transactions.create_rule_heading'))
+                    ->modalSubmitActionLabel(__('budget.common.save'))
+                    ->modalWidth(Width::Medium)
+                    ->fillForm(function (Transaction $record): array {
+                        $payload = is_array($record->external_payload) ? $record->external_payload : [];
+                        $matchText = trim((string) ($payload['description'] ?? $record->note ?? ''));
+                        $mcc = isset($payload['mcc']) && is_numeric($payload['mcc']) ? (int) $payload['mcc'] : null;
+
+                        $defaultCategoryId = null;
+
+                        if ($record->category_id !== null) {
+                            $ownedCategoryId = Category::query()
+                                ->where('user_id', auth()->id())
+                                ->whereKey($record->category_id)
+                                ->value('id');
+
+                            if ($ownedCategoryId !== null) {
+                                $defaultCategoryId = (int) $ownedCategoryId;
+                            } elseif (filled($record->category?->system_key)) {
+                                $mappedId = Category::query()
+                                    ->where('user_id', auth()->id())
+                                    ->where('system_key', $record->category->system_key)
+                                    ->value('id');
+                                $defaultCategoryId = $mappedId !== null ? (int) $mappedId : null;
+                            }
+                        }
+
+                        return [
+                            'category_id' => $defaultCategoryId,
+                            'match_text' => $matchText !== '' ? $matchText : null,
+                            'mcc' => $mcc,
+                            'apply_existing' => true,
+                        ];
+                    })
+                    ->schema(fn (Transaction $record): array => [
+                        Select::make('category_id')
+                            ->label(__('budget.categories.single'))
+                            ->options(fn (): array => static::categoryOptionsForType($record->type))
+                            ->rule(fn (): Exists => Rule::exists('categories', 'id')->where('user_id', auth()->id()))
+                            ->searchable()
+                            ->required(),
+                        TextInput::make('match_text')
+                            ->label(__('budget.category_rules.match_text'))
+                            ->helperText(__('budget.category_rules.match_text_help'))
+                            ->maxLength(255)
+                            ->requiredWithout('mcc'),
+                        TextInput::make('mcc')
+                            ->label(__('budget.category_rules.mcc'))
+                            ->numeric()
+                            ->minValue(1)
+                            ->maxValue(9999)
+                            ->requiredWithout('match_text'),
+                        Toggle::make('apply_existing')
+                            ->label(__('budget.transactions.create_rule_apply_existing'))
+                            ->default(true),
+                    ])
+                    ->action(function (Transaction $record, array $data): void {
+                        $userId = (int) auth()->id();
+
+                        $rule = CategoryRule::query()->create([
+                            'user_id' => $userId,
+                            'category_id' => (int) $data['category_id'],
+                            'transaction_type' => $record->type,
+                            'match_text' => filled($data['match_text'] ?? null) ? trim((string) $data['match_text']) : null,
+                            'mcc' => filled($data['mcc'] ?? null) ? (int) $data['mcc'] : null,
+                            'priority' => 100,
+                            'is_active' => true,
+                        ]);
+
+                        $updatedCount = 0;
+
+                        if (! empty($data['apply_existing'])) {
+                            $updatedCount = app(CategoryRuleMatcher::class)
+                                ->applyRulesToExistingTransactions($userId, $rule, onlyUncategorized: false);
+                        }
+
+                        if ((int) $record->category_id !== (int) $rule->category_id) {
+                            $record->forceFill(['category_id' => $rule->category_id])->save();
+                            $updatedCount = max($updatedCount, 1);
+                        }
+
+                        Notification::make()
+                            ->title(__('budget.transactions.create_rule_saved_title'))
+                            ->body(__('budget.transactions.create_rule_saved_body', ['count' => $updatedCount]))
+                            ->success()
+                            ->send();
+                    }),
                 Action::make('edit')
                     ->label(__('budget.common.edit'))
                     ->icon('heroicon-m-pencil-square')

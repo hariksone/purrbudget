@@ -16,8 +16,10 @@ use Filament\Panel;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\EmbeddedSchema;
 use Filament\Schemas\Components\Grid;
+use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Filament\Support\Facades\FilamentIcon;
+use Filament\Support\Facades\FilamentTimezone;
 use Filament\Support\Icons\Heroicon;
 use Filament\View\PanelsIconAlias;
 use Filament\Widgets\Widget;
@@ -33,6 +35,61 @@ class Dashboard extends Page
     public function openQuickTransaction(): void
     {
         $this->mountAction('createTransaction');
+    }
+
+    public function applyPeriodPreset(string $preset): void
+    {
+        $timezone = FilamentTimezone::get();
+        $today = now($timezone);
+
+        [$dateFrom, $dateTo] = match ($preset) {
+            'last_7_days' => [$today->copy()->subDays(6)->toDateString(), $today->toDateString()],
+            'last_30_days' => [$today->copy()->subDays(29)->toDateString(), $today->toDateString()],
+            'last_month' => [
+                $today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+                $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString(),
+            ],
+            'this_year' => [$today->copy()->startOfYear()->toDateString(), $today->toDateString()],
+            default => [null, null],
+        };
+
+        $this->filters = [
+            ...($this->filters ?? []),
+            'date_from' => $dateFrom,
+            'date_to' => $dateTo,
+        ];
+    }
+
+    public function activePeriodPreset(): ?string
+    {
+        $dateFrom = $this->filters['date_from'] ?? null;
+        $dateTo = $this->filters['date_to'] ?? null;
+
+        if (blank($dateFrom) && blank($dateTo)) {
+            return 'this_month';
+        }
+
+        $timezone = FilamentTimezone::get();
+        $today = now($timezone);
+
+        $presets = [
+            'this_month' => [$today->copy()->startOfMonth()->toDateString(), $today->toDateString()],
+            'last_7_days' => [$today->copy()->subDays(6)->toDateString(), $today->toDateString()],
+            'last_30_days' => [$today->copy()->subDays(29)->toDateString(), $today->toDateString()],
+            'last_month' => [
+                $today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+                $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString(),
+            ],
+            'this_year' => [$today->copy()->startOfYear()->toDateString(), $today->toDateString()],
+        ];
+
+        foreach ($presets as $key => [$expectedFrom, $expectedTo]) {
+            if ($dateFrom === $expectedFrom && $dateTo === $expectedTo) {
+                return $key;
+            }
+        }
+
+        return null;
     }
 
     protected static string $routePath = '/';
@@ -133,6 +190,10 @@ class Dashboard extends Page
     {
         return $schema
             ->components([
+                View::make('filament.pages.dashboard-period-bar')
+                    ->viewData(fn (): array => [
+                        'activePreset' => $this->activePeriodPreset(),
+                    ]),
                 ...(method_exists($this, 'getFiltersForm') ? [$this->getFiltersFormContentComponent()] : []),
                 $this->getWidgetsContentComponent(),
             ]);

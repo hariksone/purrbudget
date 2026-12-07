@@ -8,12 +8,14 @@ use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Family\FamilyAccessService;
 use App\Services\Transactions\TransactionFilterService;
 use App\Support\MoneyFormatter;
+use Carbon\Carbon;
 use Filament\Actions\Action;
 use Filament\Resources\Pages\ManageRecords;
 use Filament\Schemas\Components\EmbeddedTable;
 use Filament\Schemas\Components\RenderHook;
 use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
+use Filament\Support\Facades\FilamentTimezone;
 use Filament\View\PanelsRenderHook;
 use Livewire\Attributes\On;
 
@@ -21,10 +23,77 @@ class ManageTransactions extends ManageRecords
 {
     protected static string $resource = TransactionResource::class;
 
+    /**
+     * @var array<string, array{income: float, expense: float, currency: string}>|null
+     */
+    private ?array $dailySummariesCache = null;
+
     #[On('open-quick-transaction')]
     public function openQuickTransaction(): void
     {
         $this->mountAction('createTransaction');
+    }
+
+    public function applyPeriodPreset(string $preset): void
+    {
+        $timezone = FilamentTimezone::get();
+        $today = now($timezone);
+
+        [$dateFrom, $dateTo] = match ($preset) {
+            'today' => [$today->toDateString(), $today->toDateString()],
+            'last_7_days' => [$today->copy()->subDays(6)->toDateString(), $today->toDateString()],
+            'this_month' => [$today->copy()->startOfMonth()->toDateString(), $today->toDateString()],
+            'last_month' => [
+                $today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+                $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString(),
+            ],
+            'this_year' => [$today->copy()->startOfYear()->toDateString(), $today->toDateString()],
+            default => [null, null],
+        };
+
+        if (! is_array($this->tableFilters)) {
+            $this->tableFilters = [];
+        }
+
+        $this->tableFilters['period'] = [
+            'date_from' => $dateFrom,
+            'date_to' => $dateTo,
+        ];
+
+        $this->dailySummariesCache = null;
+        $this->resetPage();
+    }
+
+    public function activePeriodPreset(): ?string
+    {
+        $dateFrom = $this->tableFilters['period']['date_from'] ?? null;
+        $dateTo = $this->tableFilters['period']['date_to'] ?? null;
+
+        if (blank($dateFrom) && blank($dateTo)) {
+            return 'all';
+        }
+
+        $timezone = FilamentTimezone::get();
+        $today = now($timezone);
+
+        $presets = [
+            'today' => [$today->toDateString(), $today->toDateString()],
+            'last_7_days' => [$today->copy()->subDays(6)->toDateString(), $today->toDateString()],
+            'this_month' => [$today->copy()->startOfMonth()->toDateString(), $today->toDateString()],
+            'last_month' => [
+                $today->copy()->subMonthNoOverflow()->startOfMonth()->toDateString(),
+                $today->copy()->subMonthNoOverflow()->endOfMonth()->toDateString(),
+            ],
+            'this_year' => [$today->copy()->startOfYear()->toDateString(), $today->toDateString()],
+        ];
+
+        foreach ($presets as $key => [$expectedFrom, $expectedTo]) {
+            if ($dateFrom === $expectedFrom && $dateTo === $expectedTo) {
+                return $key;
+            }
+        }
+
+        return null;
     }
 
     public function content(Schema $schema): Schema
@@ -34,7 +103,10 @@ class ManageTransactions extends ManageRecords
                 $this->getTabsContentComponent(),
                 RenderHook::make(PanelsRenderHook::RESOURCE_PAGES_LIST_RECORDS_TABLE_BEFORE),
                 View::make('filament.resources.transactions.summary')
-                    ->viewData(fn (): array => ['summary' => $this->getSummaryMetrics()]),
+                    ->viewData(fn (): array => [
+                        'summary' => $this->getSummaryMetrics(),
+                        'activePreset' => $this->activePeriodPreset(),
+                    ]),
                 EmbeddedTable::make(),
                 RenderHook::make(PanelsRenderHook::RESOURCE_PAGES_LIST_RECORDS_TABLE_AFTER),
             ]);
@@ -43,7 +115,10 @@ class ManageTransactions extends ManageRecords
     protected function getHeaderActions(): array
     {
         return [
-            TransactionResource::makeQuickCreateAction(fn (): mixed => $this->resetTable()),
+            TransactionResource::makeQuickCreateAction(function (): void {
+                $this->dailySummariesCache = null;
+                $this->resetTable();
+            }),
             Action::make('exportCsv')
                 ->label(__('budget.exports.transactions_csv'))
                 ->tooltip(__('budget.exports.transactions_csv_excel'))
@@ -71,6 +146,29 @@ class ManageTransactions extends ManageRecords
             'date_from' => $filters['period']['date_from'] ?? null,
             'date_to' => $filters['period']['date_to'] ?? null,
         ], static fn (mixed $value): bool => filled($value));
+    }
+
+    /**
+     * @return array{income: float, expense: float, currency: string}
+     */
+    public function getDailySummaryForDate(string $dateString): array
+    {
+        $user = auth()->user();
+        $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
+
+        if (! $user instanceof User) {
+            return ['income' => 0.0, 'expense' => 0.0, 'currency' => $baseCurrency];
+        }
+
+        if ($this->dailySummariesCache === null) {
+            $this->dailySummariesCache = $this->computeDailySummaries($user, $baseCurrency);
+        }
+
+        return $this->dailySummariesCache[$dateString] ?? [
+            'income' => 0.0,
+            'expense' => 0.0,
+            'currency' => $baseCurrency,
+        ];
     }
 
     /**
@@ -170,5 +268,80 @@ class ManageTransactions extends ManageRecords
             'total_count' => $totalCount,
             'transfers_count' => $transfersCount,
         ];
+    }
+
+    /**
+     * @return array<string, array{income: float, expense: float, currency: string}>
+     */
+    private function computeDailySummaries(User $user, string $baseCurrency): array
+    {
+        $timezone = $user->preferredTimezone();
+        $records = $this->getTableRecords();
+
+        $dates = [];
+
+        foreach ($records as $record) {
+            if ($record->happened_at !== null) {
+                $dates[] = $record->happened_at->copy()->timezone($timezone)->toDateString();
+            }
+        }
+
+        if ($dates === []) {
+            return [];
+        }
+
+        $minDate = min($dates);
+        $maxDate = max($dates);
+
+        $params = $this->getCsvExportQueryParameters();
+        $scope = in_array($params['scope'] ?? null, ['all', 'mine', 'family'], true)
+            ? (string) $params['scope']
+            : 'all';
+
+        unset($params['scope']);
+
+        $query = app(FamilyAccessService::class)->accessibleTransactionsQuery($user, $scope);
+        app(TransactionFilterService::class)->apply($query, $user, $params);
+
+        $rows = $query
+            ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
+            ->whereIn('transactions.type', ['income', 'expense'])
+            ->whereBetween('transactions.happened_at', [
+                Carbon::parse($minDate, $timezone)->startOfDay()->utc(),
+                Carbon::parse($maxDate, $timezone)->endOfDay()->utc(),
+            ])
+            ->get([
+                'transactions.type',
+                'transactions.amount',
+                'transactions.happened_at',
+                'accounts.currency as account_currency',
+            ]);
+
+        $exchangeService = app(CurrencyExchangeService::class);
+        $ratesToUah = $exchangeService->ratesToUah();
+        $totals = [];
+
+        foreach ($rows as $row) {
+            $dayKey = Carbon::parse($row->happened_at)->timezone($timezone)->toDateString();
+            $currency = strtoupper((string) ($row->account_currency ?: 'UAH'));
+            $converted = $exchangeService->convert((float) $row->amount, $currency, $baseCurrency, $ratesToUah);
+            $amount = $converted ?? (float) $row->amount;
+
+            if (! isset($totals[$dayKey])) {
+                $totals[$dayKey] = [
+                    'income' => 0.0,
+                    'expense' => 0.0,
+                    'currency' => $baseCurrency,
+                ];
+            }
+
+            if ($row->type === 'income') {
+                $totals[$dayKey]['income'] = round($totals[$dayKey]['income'] + $amount, 2);
+            } elseif ($row->type === 'expense') {
+                $totals[$dayKey]['expense'] = round($totals[$dayKey]['expense'] + $amount, 2);
+            }
+        }
+
+        return $totals;
     }
 }
