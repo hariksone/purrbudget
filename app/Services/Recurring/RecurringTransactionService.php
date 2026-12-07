@@ -8,6 +8,7 @@ use App\Models\User;
 use Carbon\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 class RecurringTransactionService
 {
@@ -41,19 +42,36 @@ class RecurringTransactionService
 
     public function processDueAutomaticTransactions(?Carbon $asOf = null): int
     {
-        $cutoffDate = ($asOf ?? now())->toDateString();
+        $reference = ($asOf ?? now())->copy();
+        // Broaden the SQL pre-filter by +1 day so every timezone ahead of UTC is included,
+        // then check exact due date per user's preferred timezone.
+        $maxCutoffDate = $reference->copy()->utc()->addDay()->toDateString();
         $processedCount = 0;
 
         RecurringTransaction::query()
             ->where('is_active', true)
             ->where('auto_create', true)
-            ->whereDate('next_run_at', '<=', $cutoffDate)
+            ->whereDate('next_run_at', '<=', $maxCutoffDate)
+            ->with('user:id,timezone')
             ->orderBy('next_run_at')
             ->orderBy('id')
             ->lazyById(100)
-            ->each(function (RecurringTransaction $recurring) use (&$processedCount, $asOf): void {
-                $this->recordTransaction($recurring, $asOf ?? now());
-                $processedCount++;
+            ->each(function (RecurringTransaction $recurring) use (&$processedCount, $reference, $asOf): void {
+                $timezone = $recurring->user instanceof User
+                    ? $recurring->user->preferredTimezone()
+                    : User::DEFAULT_TIMEZONE;
+                $userCutoffDate = $reference->copy()->timezone($timezone)->toDateString();
+
+                if ($recurring->next_run_at === null || $recurring->next_run_at->toDateString() > $userCutoffDate) {
+                    return;
+                }
+
+                try {
+                    $this->recordTransaction($recurring, $asOf ?? now());
+                    $processedCount++;
+                } catch (Throwable $exception) {
+                    report($exception);
+                }
             });
 
         return $processedCount;
@@ -65,7 +83,9 @@ class RecurringTransactionService
     public function upcomingForUser(User|int $user, int $daysAhead = 30, int $limit = 6): Collection
     {
         $userId = $user instanceof User ? (int) $user->getKey() : $user;
-        $untilDate = now()->addDays($daysAhead)->toDateString();
+        $userModel = $user instanceof User ? $user : User::query()->find($userId);
+        $timezone = $userModel?->preferredTimezone() ?? User::DEFAULT_TIMEZONE;
+        $untilDate = now($timezone)->addDays($daysAhead)->toDateString();
 
         return RecurringTransaction::query()
             ->where('user_id', $userId)

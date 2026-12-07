@@ -7,10 +7,13 @@ Schedule::command('monobank:dispatch-syncs')
     ->withoutOverlapping();
 
 Schedule::command('recurring:process-due')
-    ->dailyAt('08:00');
+    ->dailyAt('08:00')
+    ->withoutOverlapping();
 
 Schedule::command('currency:sync-rates')
-    ->everySixHours();
+    ->everySixHours()
+    ->withoutOverlapping();
 
 Schedule::command('reports:send-scheduled')
-    ->everyMinute();
+    ->everyMinute()
+    ->withoutOverlapping();

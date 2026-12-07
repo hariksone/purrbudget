@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Services\Telegram\TelegramBotService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Throwable;
 
 class TelegramWebhookController extends Controller
 {
@@ -17,7 +18,11 @@ class TelegramWebhookController extends Controller
             return response()->json(['ok' => false], 403);
         }
 
-        $telegramBotService->handleUpdate($request->all());
+        try {
+            $telegramBotService->handleUpdate($request->all());
+        } catch (Throwable $exception) {
+            report($exception);
+        }
 
         return response()->json(['ok' => true]);
     }

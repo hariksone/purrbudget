@@ -617,8 +617,18 @@ class MonobankSyncService
 
             foreach ($result['created_transactions'] as $createdTransaction) {
                 $createdTransaction->setRelation('account', $account);
-                $this->notificationDispatchService->notifyMonobankTransaction($createdTransaction);
-                $this->notificationDispatchService->notifyBudgetAlertForTransaction($createdTransaction);
+
+                try {
+                    $this->notificationDispatchService->notifyMonobankTransaction($createdTransaction);
+                } catch (Throwable $exception) {
+                    report($exception);
+                }
+
+                try {
+                    $this->notificationDispatchService->notifyBudgetAlertForTransaction($createdTransaction);
+                } catch (Throwable $exception) {
+                    report($exception);
+                }
             }
 
             return true;

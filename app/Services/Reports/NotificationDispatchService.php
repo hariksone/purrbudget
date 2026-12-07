@@ -16,6 +16,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Traits\Localizable;
+use Throwable;
 
 class NotificationDispatchService
 {
@@ -96,32 +97,40 @@ class NotificationDispatchService
             ->lazyById(100)
             ->each(function (User $user) use ($reference, &$sentReportsCount): void {
                 if ($this->isPeriodicReportDue($user, $reference)) {
-                    [$from, $to] = $this->resolvePeriodicReportPeriod($user, $reference);
-                    $result = $this->sendReportToUser(
-                        $user,
-                        $from,
-                        $to,
-                        sentAt: $reference,
-                        sentAtColumn: 'last_report_sent_at',
-                    );
+                    try {
+                        [$from, $to] = $this->resolvePeriodicReportPeriod($user, $reference);
+                        $result = $this->sendReportToUser(
+                            $user,
+                            $from,
+                            $to,
+                            sentAt: $reference,
+                            sentAtColumn: 'last_report_sent_at',
+                        );
 
-                    if ($result['email'] || $result['telegram']) {
-                        $sentReportsCount++;
+                        if ($result['email'] || $result['telegram']) {
+                            $sentReportsCount++;
+                        }
+                    } catch (Throwable $exception) {
+                        report($exception);
                     }
                 }
 
                 if ($this->isDailyReportDue($user, $reference)) {
-                    [$from, $to] = $this->resolveDailyReportPeriod($user, $reference);
-                    $result = $this->sendReportToUser(
-                        $user,
-                        $from,
-                        $to,
-                        sentAt: $reference,
-                        sentAtColumn: 'last_daily_report_sent_at',
-                    );
+                    try {
+                        [$from, $to] = $this->resolveDailyReportPeriod($user, $reference);
+                        $result = $this->sendReportToUser(
+                            $user,
+                            $from,
+                            $to,
+                            sentAt: $reference,
+                            sentAtColumn: 'last_daily_report_sent_at',
+                        );
 
-                    if ($result['email'] || $result['telegram']) {
-                        $sentReportsCount++;
+                        if ($result['email'] || $result['telegram']) {
+                            $sentReportsCount++;
+                        }
+                    } catch (Throwable $exception) {
+                        report($exception);
                     }
                 }
             });
