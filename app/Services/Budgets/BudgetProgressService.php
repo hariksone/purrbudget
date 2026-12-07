@@ -94,14 +94,30 @@ class BudgetProgressService
         return $effectiveBudgets
             ->map(function (Budget $budget) use ($personalSpentByKey, $familySpent): array {
                 $currency = strtoupper((string) $budget->currency) ?: 'UAH';
+                $matchingCategoryIds = $budget->category_id !== null
+                    ? $this->familyAccessService->matchingCategoryIds((int) $budget->user_id, (int) $budget->category_id)
+                    : [];
+
+                if ($matchingCategoryIds === [] && $budget->category_id !== null) {
+                    $matchingCategoryIds = [(int) $budget->category_id];
+                }
+
+                $spent = 0.0;
 
                 if ($budget->family_id !== null) {
-                    $systemKey = $budget->category?->system_key;
-                    $spent = filled($systemKey)
-                        ? ($familySpent['by_system_key'][$systemKey.':'.$currency] ?? 0.0)
-                        : ($familySpent['by_category_id'][$budget->category_id.':'.$currency] ?? 0.0);
+                    foreach ($matchingCategoryIds as $matchedCategoryId) {
+                        $spent = round(
+                            $spent + ($familySpent['by_category_id'][$matchedCategoryId.':'.$currency] ?? 0.0),
+                            2,
+                        );
+                    }
                 } else {
-                    $spent = $personalSpentByKey[$budget->category_id.':'.$currency] ?? 0.0;
+                    foreach ($matchingCategoryIds as $matchedCategoryId) {
+                        $spent = round(
+                            $spent + ($personalSpentByKey[$matchedCategoryId.':'.$currency] ?? 0.0),
+                            2,
+                        );
+                    }
                 }
 
                 $limit = round((float) $budget->amount, 2);

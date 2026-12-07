@@ -997,7 +997,7 @@ class TelegramBotService
         $transaction->setRelation('account', $account);
         $transaction->setRelation('category', $category);
 
-        $budgetAlert = $this->notificationDispatchService->budgetAlertForTransaction($transaction);
+        $budgetAlert = $this->notificationDispatchService->budgetAlertForTransaction($transaction, $user);
         $message = $this->formatManualTransactionMessage($transaction, $budgetAlert);
 
         $this->telegramClient->sendMessage(
@@ -1005,6 +1005,13 @@ class TelegramBotService
             $message,
             replyMarkup: $this->transactionActionInlineKeyboard($transaction),
         );
+
+        if ($account->family_id !== null) {
+            $this->notificationDispatchService->notifyBudgetAlertForTransaction(
+                $transaction,
+                skipUserId: (int) $user->getKey(),
+            );
+        }
     }
 
     private function resolveTargetAccount(User $user): ?Account

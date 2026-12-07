@@ -23,6 +23,8 @@ class MonobankSyncService
 {
     private const TRANSFER_PAIR_WINDOW_SECONDS = 300;
 
+    private const CANCELLATION_PAIR_WINDOW_DAYS = 7;
+
     public function __construct(
         private readonly MonobankClient $monobankClient,
         private readonly UserCategoryService $userCategoryService,
@@ -335,6 +337,74 @@ class MonobankSyncService
             }
 
             $pairedCount++;
+        }
+
+        // Pair cancelled Monobank holds/refunds ("Скасування. Glovo" + matching expense on same card)
+        $matchedCancellationIds = [];
+
+        foreach ($incomes as $income) {
+            /** @var Transaction $income */
+            if (
+                isset($consumedIds[$income->getKey()])
+                || isset($matchedCancellationIds[$income->getKey()])
+                || $income->exclude_from_analytics
+                || ! $this->isCancellationNote($income->note)
+            ) {
+                continue;
+            }
+
+            $merchant = $this->extractCancellationMerchant($income->note);
+            $incomeAmount = round((float) $income->amount, 2);
+
+            $matchedExpense = $expenses
+                ->filter(function (Transaction $expense) use ($income, $incomeAmount, $merchant, $consumedIds, $matchedCancellationIds): bool {
+                    if (
+                        isset($consumedIds[$expense->getKey()])
+                        || isset($matchedCancellationIds[$expense->getKey()])
+                        || $expense->exclude_from_analytics
+                        || (int) $expense->account_id !== (int) $income->account_id
+                    ) {
+                        return false;
+                    }
+
+                    if (abs(round((float) $expense->amount, 2) - $incomeAmount) >= 0.005) {
+                        return false;
+                    }
+
+                    $diffSeconds = $income->happened_at->timestamp - $expense->happened_at->timestamp;
+
+                    if ($diffSeconds < -300 || $diffSeconds > (self::CANCELLATION_PAIR_WINDOW_DAYS * 86400)) {
+                        return false;
+                    }
+
+                    return $this->matchesCancelledExpense($expense, $merchant);
+                })
+                ->sortBy(function (Transaction $expense) use ($income, $merchant): array {
+                    $noteMatches = $merchant !== '' && str_contains(mb_strtolower((string) $expense->note, 'UTF-8'), $merchant);
+
+                    return [
+                        $noteMatches ? 0 : 1,
+                        abs($income->happened_at->timestamp - $expense->happened_at->timestamp),
+                    ];
+                })
+                ->first();
+
+            if (! $matchedExpense instanceof Transaction) {
+                continue;
+            }
+
+            $matchedCancellationIds[$income->getKey()] = true;
+            $matchedCancellationIds[$matchedExpense->getKey()] = true;
+
+            if (! $dryRun) {
+                $matchedExpense->forceFill(['exclude_from_analytics' => true])->save();
+                $income->forceFill(['exclude_from_analytics' => true])->save();
+            } else {
+                $matchedExpense->setAttribute('exclude_from_analytics', true);
+                $income->setAttribute('exclude_from_analytics', true);
+            }
+
+            $excludedCount += 2;
         }
 
         $categoriesCacheByUser = [];
@@ -762,6 +832,15 @@ class MonobankSyncService
             );
             $excludeFromAnalytics = $this->shouldAutoExcludeFromAnalytics($note, $connectedJarNames);
 
+            if ($type === 'income' && ! $excludeFromAnalytics && $this->isCancellationNote($note)) {
+                $cancelledExpense = $this->findMatchingCancelledExpense($account, $amount, $happenedAt, $note);
+
+                if ($cancelledExpense instanceof Transaction) {
+                    $cancelledExpense->forceFill(['exclude_from_analytics' => true])->save();
+                    $excludeFromAnalytics = true;
+                }
+            }
+
             if ($otherMonobankAccountIds !== [] && $amount > 0 && ! $excludeFromAnalytics) {
                 $transferCandidate = $this->findMatchingTransferCandidate(
                     $peerUserIds,
@@ -958,6 +1037,82 @@ class MonobankSyncService
         }
 
         return max(0.0, round($amount - $commission, 2));
+    }
+
+    public function isCancellationNote(?string $note): bool
+    {
+        $normalized = mb_strtolower(trim((string) $note), 'UTF-8');
+
+        if ($normalized === '') {
+            return false;
+        }
+
+        foreach (['скасуван', 'reversal', 'refund', 'cancel'] as $keyword) {
+            if (str_contains($normalized, $keyword)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function extractCancellationMerchant(?string $note): string
+    {
+        $normalized = mb_strtolower(trim((string) $note), 'UTF-8');
+        $stripped = preg_replace(
+            '/^(?:скасування|повернення|reversal|refund|cancellation|cancel)[\s.:–—-]+/iu',
+            '',
+            $normalized,
+        );
+        $clean = trim((string) $stripped);
+        $primaryPart = explode('|', $clean)[0];
+
+        return trim($primaryPart);
+    }
+
+    private function matchesCancelledExpense(Transaction $expense, string $merchant): bool
+    {
+        $expenseNote = mb_strtolower(trim((string) $expense->note), 'UTF-8');
+
+        if ($merchant !== '' && $expenseNote !== '' && str_contains($expenseNote, $merchant)) {
+            return true;
+        }
+
+        $payload = is_array($expense->external_payload) ? $expense->external_payload : [];
+
+        return ! empty($payload['hold']);
+    }
+
+    private function findMatchingCancelledExpense(
+        Account $account,
+        float $amount,
+        Carbon $happenedAt,
+        string $cancellationNote,
+    ): ?Transaction {
+        $merchant = $this->extractCancellationMerchant($cancellationNote);
+
+        return Transaction::query()
+            ->where('account_id', $account->getKey())
+            ->where('external_source', 'monobank')
+            ->where('type', 'expense')
+            ->where('amount', $amount)
+            ->where('exclude_from_analytics', false)
+            ->whereNull('paired_external_id')
+            ->whereBetween('happened_at', [
+                $happenedAt->copy()->subDays(self::CANCELLATION_PAIR_WINDOW_DAYS),
+                $happenedAt->copy()->addMinutes(5),
+            ])
+            ->get()
+            ->filter(fn (Transaction $candidate): bool => $this->matchesCancelledExpense($candidate, $merchant))
+            ->sortBy(function (Transaction $candidate) use ($happenedAt, $merchant): array {
+                $noteMatches = $merchant !== '' && str_contains(mb_strtolower((string) $candidate->note, 'UTF-8'), $merchant);
+
+                return [
+                    $noteMatches ? 0 : 1,
+                    abs($happenedAt->timestamp - $candidate->happened_at->timestamp),
+                ];
+            })
+            ->first();
     }
 
     private function resolveImportFrom(Account $account): Carbon

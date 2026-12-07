@@ -4,9 +4,11 @@ namespace App\Services\Reports;
 
 use App\Mail\BudgetSummaryReportMail;
 use App\Models\Account;
+use App\Models\FamilyMember;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Budgets\BudgetProgressService;
+use App\Services\Family\FamilyAccessService;
 use App\Services\Telegram\TelegramClient;
 use App\Support\MoneyFormatter;
 use Carbon\Carbon;
@@ -22,6 +24,7 @@ class NotificationDispatchService
     public function __construct(
         private readonly BudgetReportService $budgetReportService,
         private readonly BudgetProgressService $budgetProgressService,
+        private readonly FamilyAccessService $familyAccessService,
         private readonly TelegramClient $telegramClient,
     ) {}
 
@@ -154,39 +157,50 @@ class NotificationDispatchService
         });
     }
 
-    public function budgetAlertForTransaction(Transaction $transaction): ?string
-    {
+    public function budgetAlertForTransaction(
+        Transaction $transaction,
+        ?User $recipient = null,
+        bool $onlyFamilyBudgets = false,
+    ): ?string {
         if ($transaction->type !== 'expense' || $transaction->category_id === null || $transaction->exclude_from_analytics) {
             return null;
         }
 
-        $user = $transaction->user;
+        $transaction->loadMissing(['user', 'account', 'category']);
+        $user = $recipient ?? $transaction->user;
 
         if (! $user instanceof User || ! $user->notify_budget_alerts) {
             return null;
         }
 
-        return $this->withLocale($user->preferredLocale(), function () use ($transaction, $user): ?string {
+        return $this->withLocale($user->preferredLocale(), function () use ($transaction, $user, $onlyFamilyBudgets): ?string {
             $timezone = $user->preferredTimezone();
             $monthStart = $transaction->happened_at->copy()->timezone($timezone)->startOfMonth()->utc();
             $monthEnd = $transaction->happened_at->copy()->timezone($timezone)->endOfMonth()->utc();
             $transactionCurrency = strtoupper((string) ($transaction->account?->currency ?? 'UAH'));
-            $transactionSystemKey = $transaction->category?->system_key;
+            $transactionCategoryId = (int) $transaction->category_id;
 
             $matchingItem = $this->budgetProgressService
                 ->progressForUser($user, $monthStart, $monthEnd)
-                ->first(function (array $item) use ($transaction, $transactionCurrency, $transactionSystemKey): bool {
+                ->first(function (array $item) use ($transactionCategoryId, $transactionCurrency, $onlyFamilyBudgets): bool {
+                    if ($onlyFamilyBudgets && $item['budget']->family_id === null) {
+                        return false;
+                    }
+
                     if (strtoupper((string) $item['budget']->currency) !== $transactionCurrency) {
                         return false;
                     }
 
-                    if ((int) $item['budget']->category_id === (int) $transaction->category_id) {
+                    if ((int) $item['budget']->category_id === $transactionCategoryId) {
                         return true;
                     }
 
-                    return filled($transactionSystemKey)
-                        && $item['budget']->family_id !== null
-                        && $item['budget']->category?->system_key === $transactionSystemKey;
+                    $matchingCategoryIds = $this->familyAccessService->matchingCategoryIds(
+                        (int) $item['budget']->user_id,
+                        (int) $item['budget']->category_id,
+                    );
+
+                    return in_array($transactionCategoryId, $matchingCategoryIds, true);
                 });
 
             if ($matchingItem === null || ! in_array($matchingItem['status'], ['warning', 'exceeded'], true)) {
@@ -214,27 +228,72 @@ class NotificationDispatchService
         });
     }
 
-    public function notifyBudgetAlertForTransaction(Transaction $transaction): void
+    public function notifyBudgetAlertForTransaction(Transaction $transaction, ?int $skipUserId = null): void
     {
-        $user = $transaction->user;
-
-        if (! $user instanceof User || ! $user->hasTelegramLinked() || ! $this->telegramClient->isConfigured()) {
+        if (! $this->telegramClient->isConfigured()) {
             return;
         }
 
-        $alert = $this->budgetAlertForTransaction($transaction);
+        $transaction->loadMissing(['user', 'account', 'category']);
 
-        if ($alert === null) {
-            return;
+        /** @var array<int, array{user: User, only_family: bool}> $recipients */
+        $recipients = [];
+
+        if ($transaction->user instanceof User) {
+            $recipients[(int) $transaction->user->getKey()] = [
+                'user' => $transaction->user,
+                'only_family' => false,
+            ];
         }
 
-        $dedupeKey = "monobank:budget-alert:tx:{$transaction->getKey()}";
+        $accountFamilyId = $transaction->account?->family_id;
 
-        if (! Cache::add($dedupeKey, true, now()->addDay())) {
-            return;
+        if ($accountFamilyId !== null) {
+            FamilyMember::query()
+                ->where('family_id', $accountFamilyId)
+                ->with('user')
+                ->get()
+                ->each(function (FamilyMember $member) use (&$recipients): void {
+                    if (! $member->user instanceof User) {
+                        return;
+                    }
+
+                    $memberId = (int) $member->user->getKey();
+
+                    if (! isset($recipients[$memberId])) {
+                        $recipients[$memberId] = [
+                            'user' => $member->user,
+                            'only_family' => true,
+                        ];
+                    }
+                });
         }
 
-        $this->telegramClient->sendMessage((string) $user->telegram_chat_id, e($alert));
+        foreach ($recipients as $recipientId => $entry) {
+            if ($skipUserId !== null && $recipientId === $skipUserId) {
+                continue;
+            }
+
+            $recipient = $entry['user'];
+
+            if (! $recipient->hasTelegramLinked()) {
+                continue;
+            }
+
+            $alert = $this->budgetAlertForTransaction($transaction, $recipient, $entry['only_family']);
+
+            if ($alert === null) {
+                continue;
+            }
+
+            $dedupeKey = "monobank:budget-alert:tx:{$transaction->getKey()}:u:{$recipientId}";
+
+            if (! Cache::add($dedupeKey, true, now()->addDay())) {
+                continue;
+            }
+
+            $this->telegramClient->sendMessage((string) $recipient->telegram_chat_id, e($alert));
+        }
     }
 
     public function notifyMonobankTransaction(Transaction $transaction): void

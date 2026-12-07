@@ -200,6 +200,38 @@ class FamilyAccessService
     }
 
     /**
+     * Resolve an equivalent category belonging to $targetUserId (by system_key or
+     * case-insensitive name+type), falling back to $sourceCategory if none exists.
+     */
+    public function resolveEquivalentCategoryForOwner(int $targetUserId, Category $sourceCategory): Category
+    {
+        if ((int) $sourceCategory->user_id === $targetUserId) {
+            return $sourceCategory;
+        }
+
+        if (filled($sourceCategory->system_key)) {
+            $match = Category::query()
+                ->where('user_id', $targetUserId)
+                ->where('system_key', $sourceCategory->system_key)
+                ->first();
+
+            if ($match instanceof Category) {
+                return $match;
+            }
+        }
+
+        $normalizedName = mb_strtolower(trim((string) $sourceCategory->name), 'UTF-8');
+
+        $matchByName = Category::query()
+            ->where('user_id', $targetUserId)
+            ->where('type', $sourceCategory->type)
+            ->get()
+            ->first(static fn (Category $category): bool => mb_strtolower(trim((string) $category->name), 'UTF-8') === $normalizedName);
+
+        return $matchByName instanceof Category ? $matchByName : $sourceCategory;
+    }
+
+    /**
      * @return Builder<Account>
      */
     public function accessibleAccountsQuery(User|int|null $user, string $scope = 'all'): Builder

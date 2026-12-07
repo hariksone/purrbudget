@@ -3,7 +3,9 @@
 namespace App\Filament\Resources\Transactions\Pages;
 
 use App\Filament\Resources\Transactions\TransactionResource;
+use App\Models\Category;
 use App\Models\Transaction;
+use App\Services\Family\FamilyAccessService;
 use Filament\Actions\DeleteAction;
 use Filament\Resources\Pages\EditRecord;
 use Illuminate\Support\Arr;
@@ -30,6 +32,16 @@ class EditTransaction extends EditRecord
 
         if (! $record instanceof Transaction) {
             return $data;
+        }
+
+        if (filled($data['category_id'] ?? null)) {
+            $selectedCategory = Category::query()->find((int) $data['category_id']);
+
+            if ($selectedCategory instanceof Category) {
+                $data['category_id'] = (int) app(FamilyAccessService::class)
+                    ->resolveEquivalentCategoryForOwner((int) $record->user_id, $selectedCategory)
+                    ->getKey();
+            }
         }
 
         if (! TransactionResource::hasLockedMonobankFields($record, 'edit')) {

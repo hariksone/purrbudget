@@ -5,12 +5,14 @@ namespace App\Services\Categories;
 use App\Models\Category;
 use App\Models\CategoryRule;
 use App\Models\User;
+use App\Services\Family\FamilyAccessService;
 use Illuminate\Support\Collection;
 
 class UserCategoryService
 {
     public function __construct(
         private readonly CategoryRuleMatcher $categoryRuleMatcher,
+        private readonly FamilyAccessService $familyAccessService,
     ) {}
 
     /**
@@ -138,7 +140,10 @@ class UserCategoryService
             $matchedRule = $this->categoryRuleMatcher->match($rules, $transactionType, $text, $mcc);
 
             if ($matchedRule?->category instanceof Category) {
-                return $matchedRule->category;
+                return $this->familyAccessService->resolveEquivalentCategoryForOwner(
+                    $userId,
+                    $matchedRule->category,
+                );
             }
         }
 

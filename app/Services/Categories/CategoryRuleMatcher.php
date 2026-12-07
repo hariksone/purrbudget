@@ -2,25 +2,38 @@
 
 namespace App\Services\Categories;
 
+use App\Models\Category;
 use App\Models\CategoryRule;
 use App\Models\Transaction;
 use App\Models\User;
+use App\Services\Family\FamilyAccessService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 class CategoryRuleMatcher
 {
+    public function __construct(
+        private readonly FamilyAccessService $familyAccessService,
+    ) {}
+
     /**
      * @return Collection<int, CategoryRule>
      */
     public function activeRulesForUser(User|int $user): Collection
     {
         $userId = $this->resolveUserId($user);
+        $memberUserIds = $this->familyAccessService->familyMemberUserIds($userId);
+
+        if ($memberUserIds === []) {
+            $memberUserIds = [$userId];
+        }
 
         return CategoryRule::query()
-            ->where('user_id', $userId)
+            ->whereIn('user_id', $memberUserIds)
             ->where('is_active', true)
             ->with('category')
             ->orderByDesc('priority')
+            ->orderByRaw('CASE WHEN user_id = ? THEN 0 ELSE 1 END', [$userId])
             ->orderBy('id')
             ->get();
     }
@@ -115,6 +128,10 @@ class CategoryRuleMatcher
             return 0;
         }
 
+        if ($singleRule !== null) {
+            $singleRule->loadMissing('category');
+        }
+
         $rules = $singleRule !== null
             ? collect([$singleRule])
             : $this->activeRulesForUser($userId);
@@ -124,25 +141,47 @@ class CategoryRuleMatcher
         }
 
         $updatedCount = 0;
+        $membership = $this->familyAccessService->membershipFor($userId);
+        $editableFamilyId = $membership !== null && in_array($membership->role, ['owner', 'editor'], true)
+            ? (int) $membership->family_id
+            : null;
 
         $query = Transaction::query()
-            ->where('user_id', $userId)
-            ->whereIn('type', ['expense', 'income'])
+            ->where(function (Builder $scopeQuery) use ($userId, $editableFamilyId): void {
+                $scopeQuery->where('transactions.user_id', $userId);
+
+                if ($editableFamilyId !== null) {
+                    $scopeQuery->orWhereHas(
+                        'account',
+                        fn (Builder $accountQuery): Builder => $accountQuery->where('family_id', $editableFamilyId),
+                    );
+                }
+            })
+            ->whereIn('transactions.type', ['expense', 'income'])
             ->when(
                 $onlyUncategorized,
-                fn ($transactionQuery) => $transactionQuery->whereNull('category_id'),
+                fn (Builder $transactionQuery): Builder => $transactionQuery->whereNull('transactions.category_id'),
             );
 
         foreach ($query->lazyById(200) as $transaction) {
             $context = $this->buildTransactionContext($transaction);
             $matchedRule = $this->match($rules, $context['type'], $context['text'], $context['mcc']);
 
-            if ($matchedRule === null || (int) $transaction->category_id === (int) $matchedRule->category_id) {
+            if ($matchedRule === null || ! $matchedRule->category instanceof Category) {
+                continue;
+            }
+
+            $targetCategory = $this->familyAccessService->resolveEquivalentCategoryForOwner(
+                (int) $transaction->user_id,
+                $matchedRule->category,
+            );
+
+            if ((int) $transaction->category_id === (int) $targetCategory->getKey()) {
                 continue;
             }
 
             $transaction->forceFill([
-                'category_id' => $matchedRule->category_id,
+                'category_id' => $targetCategory->getKey(),
             ])->saveQuietly();
 
             $updatedCount++;

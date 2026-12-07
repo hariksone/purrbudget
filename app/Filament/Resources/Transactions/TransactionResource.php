@@ -571,8 +571,20 @@ class TransactionResource extends Resource
                             ->searchable(),
                     ])
                     ->action(function (Transaction $record, array $data): void {
+                        $categoryId = filled($data['category_id'] ?? null) ? (int) $data['category_id'] : null;
+
+                        if ($categoryId !== null) {
+                            $selectedCategory = Category::query()->find($categoryId);
+
+                            if ($selectedCategory instanceof Category) {
+                                $categoryId = (int) app(FamilyAccessService::class)
+                                    ->resolveEquivalentCategoryForOwner((int) $record->user_id, $selectedCategory)
+                                    ->getKey();
+                            }
+                        }
+
                         $record->forceFill([
-                            'category_id' => filled($data['category_id'] ?? null) ? (int) $data['category_id'] : null,
+                            'category_id' => $categoryId,
                         ])->save();
 
                         Notification::make()

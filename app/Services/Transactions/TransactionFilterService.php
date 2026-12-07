@@ -23,6 +23,7 @@ class TransactionFilterService
      *     account_id: ?int,
      *     category_id: ?int,
      *     uncategorized: bool,
+     *     analytics: ?string,
      *     date_from: ?string,
      *     date_to: ?string
      * }
@@ -31,6 +32,7 @@ class TransactionFilterService
     {
         $type = $request->string('type')->trim()->toString();
         $scope = $request->string('scope')->trim()->toString();
+        $analytics = $request->string('analytics')->trim()->toString();
 
         return [
             'scope' => in_array($scope, ['all', 'mine', 'family'], true) ? $scope : 'all',
@@ -43,6 +45,7 @@ class TransactionFilterService
                 ? (int) $request->input('category_id')
                 : null,
             'uncategorized' => $request->boolean('uncategorized'),
+            'analytics' => in_array($analytics, ['included', 'excluded'], true) ? $analytics : null,
             'date_from' => $this->normalizeDate($request->input('date_from')),
             'date_to' => $this->normalizeDate($request->input('date_to')),
         ];
