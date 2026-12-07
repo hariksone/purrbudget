@@ -23,6 +23,7 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
     'amount',
     'destination_amount',
     'note',
+    'exclude_from_analytics',
     'happened_at',
 ])]
 class Transaction extends Model
@@ -42,6 +43,7 @@ class Transaction extends Model
             'destination_amount' => 'decimal:2',
             'happened_at' => 'datetime',
             'external_payload' => 'array',
+            'exclude_from_analytics' => 'boolean',
         ];
     }
 

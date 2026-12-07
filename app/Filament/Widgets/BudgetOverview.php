@@ -299,31 +299,44 @@ class BudgetOverview extends StatsOverviewWidget
      */
     private function resolveComparisonPeriods(): array
     {
+        $user = auth()->user();
+        $timezone = $user instanceof User ? $user->preferredTimezone() : User::DEFAULT_TIMEZONE;
+        $localNow = now($timezone);
         $filters = $this->filters ?? [];
         $hasCustomRange = filled($filters['date_from'] ?? null) || filled($filters['date_to'] ?? null);
 
         if (! $hasCustomRange) {
-            $currentStart = now()->startOfMonth();
-            $currentEnd = now()->endOfMonth();
-            $previousStart = $currentStart->copy()->subMonthNoOverflow()->startOfMonth();
-            $previousEnd = $previousStart->copy()->endOfMonth();
+            $currentStartLocal = $localNow->copy()->startOfMonth();
+            $currentEndLocal = $localNow->copy()->endOfMonth();
+            $previousStartLocal = $currentStartLocal->copy()->subMonthNoOverflow()->startOfMonth();
+            $previousEndLocal = $previousStartLocal->copy()->endOfMonth();
 
-            return [$currentStart, $currentEnd, $previousStart, $previousEnd];
+            return [
+                $currentStartLocal->utc(),
+                $currentEndLocal->utc(),
+                $previousStartLocal->utc(),
+                $previousEndLocal->utc(),
+            ];
         }
 
-        $currentStart = filled($filters['date_from'] ?? null)
-            ? Carbon::parse($filters['date_from'])->startOfDay()
-            : now()->startOfMonth();
+        $currentStartLocal = filled($filters['date_from'] ?? null)
+            ? Carbon::parse((string) $filters['date_from'], $timezone)->startOfDay()
+            : $localNow->copy()->startOfMonth();
 
-        $currentEnd = filled($filters['date_to'] ?? null)
-            ? Carbon::parse($filters['date_to'])->endOfDay()
-            : now()->endOfDay();
+        $currentEndLocal = filled($filters['date_to'] ?? null)
+            ? Carbon::parse((string) $filters['date_to'], $timezone)->endOfDay()
+            : $localNow->copy()->endOfDay();
 
-        $days = max(1, (int) $currentStart->copy()->startOfDay()->diffInDays($currentEnd->copy()->startOfDay()) + 1);
-        $previousEnd = $currentStart->copy()->subDay()->endOfDay();
-        $previousStart = $previousEnd->copy()->subDays($days - 1)->startOfDay();
+        $days = max(1, (int) $currentStartLocal->copy()->startOfDay()->diffInDays($currentEndLocal->copy()->startOfDay()) + 1);
+        $previousEndLocal = $currentStartLocal->copy()->subDay()->endOfDay();
+        $previousStartLocal = $previousEndLocal->copy()->subDays($days - 1)->startOfDay();
 
-        return [$currentStart, $currentEnd, $previousStart, $previousEnd];
+        return [
+            $currentStartLocal->utc(),
+            $currentEndLocal->utc(),
+            $previousStartLocal->utc(),
+            $previousEndLocal->utc(),
+        ];
     }
 
     /**
@@ -385,6 +398,7 @@ class BudgetOverview extends StatsOverviewWidget
 
         return $familyAccess
             ->accessibleTransactionsQuery($userId, $scope)
+            ->where('transactions.exclude_from_analytics', false)
             ->whereBetween('transactions.happened_at', [$from, $to])
             ->when(
                 filled($filters['account_id'] ?? null),

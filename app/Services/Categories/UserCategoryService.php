@@ -178,7 +178,7 @@ class UserCategoryService
     {
         return match (true) {
             $this->containsAny($description, ['кешбек', 'cashback']) => 'income_cashback',
-            $this->containsAny($description, ['повернен', 'refund', 'reversal']) => 'income_refund',
+            $this->containsAny($description, ['повернен', 'скасуван', 'refund', 'reversal', 'cancel']) => 'income_refund',
             $this->containsAny($description, ['зарплат', 'salary']) => 'income_salary',
             $this->containsAny($description, ['аванс']) => 'income_advance',
             $this->containsAny($description, ['фріланс', 'freelance', 'upwork', 'fiverr']) => 'income_freelance',
@@ -197,10 +197,10 @@ class UserCategoryService
             in_array($mcc, [5811, 5812, 5813, 5814], true) => 'expense_cafe',
             in_array($mcc, [4121, 4131, 4784, 4789], true) || $this->containsAny($description, ['uber', 'bolt', 'uklon']) => 'expense_taxi',
             in_array($mcc, [4111], true) => 'expense_transport',
-            in_array($mcc, [5511, 5533, 5541, 5542, 7512, 7523, 7538], true) => 'expense_auto',
-            in_array($mcc, [4814, 4899], true) => 'expense_internet',
+            in_array($mcc, [5511, 5532, 5533, 5541, 5542, 7512, 7523, 7538, 7542], true) => 'expense_auto',
+            in_array($mcc, [4814, 4816, 4899], true) || $this->containsAny($description, ['ukraine.com.ua', 'cityhost', 'kyivstar', 'київстар', 'vodafone', 'lifecell', 'triolan', 'volia']) => 'expense_internet',
             in_array($mcc, [4900], true) => 'expense_utilities',
-            in_array($mcc, [5200, 5211, 5712, 5713, 5714], true) => 'expense_home',
+            in_array($mcc, [5200, 5211, 5300, 5310, 5311, 5331, 5712, 5713, 5714], true) || $this->containsAny($description, ['аврора', 'епіцентр', 'jysk', 'ikea', 'ікеа']) => 'expense_home',
             in_array($mcc, [5912], true) || $this->containsAny($description, ['аптека', 'apteka']) => 'expense_pharmacy',
             in_array($mcc, [8011, 8021, 8041, 8042, 8062, 8099], true) => 'expense_health',
             in_array($mcc, [5611, 5621, 5631, 5641, 5651, 5655, 5661, 5691], true) => 'expense_clothes',
@@ -210,9 +210,9 @@ class UserCategoryService
             $this->isTravelMcc($mcc) || in_array($mcc, [4511, 4722, 7011], true) => 'expense_travel',
             in_array($mcc, [8211, 8220, 8241, 8244, 8299], true) => 'expense_education',
             in_array($mcc, [5941, 7941, 7998], true) => 'expense_sport',
+            in_array($mcc, [5816, 5817, 5818, 7372, 7841], true) || $this->containsAny($description, ['netflix', 'spotify', 'youtube', 'patreon', 'icloud', 'google one', 'google play', 'megogo', 'sweet.tv', 'openai', 'chatgpt', 'claude', 'apple.com/bill']) => 'expense_subscriptions',
             in_array($mcc, [5732, 5734], true) || $this->containsAny($description, ['apple', 'samsung', 'comfy', 'foxtrot', 'allo']) => 'expense_electronics',
             in_array($mcc, [5947], true) => 'expense_gifts',
-            $this->containsAny($description, ['netflix', 'spotify', 'youtube', 'patreon', 'icloud', 'google one']) => 'expense_subscriptions',
             $this->containsAny($description, ['коміс', 'fee', 'tax']) => 'expense_fees',
             default => 'expense_other',
         };

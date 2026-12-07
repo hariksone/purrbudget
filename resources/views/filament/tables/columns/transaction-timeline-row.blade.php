@@ -54,6 +54,10 @@
         $metaParts[] = $record->author->name;
     }
 
+    if ($record->exclude_from_analytics && $record->type !== 'transfer') {
+        $metaParts[] = __('budget.transactions.excluded_badge');
+    }
+
     $formattedAmount = \App\Support\MoneyFormatter::format($record->amount, $record->account?->currency);
     $signedAmount = match ($record->type) {
         'income' => '+'.$formattedAmount,
@@ -68,7 +72,7 @@
     };
 @endphp
 
-<div class="mur-tx-row">
+<div class="mur-tx-row {{ $record->exclude_from_analytics ? 'mur-tx-row--excluded' : '' }}">
     <div class="mur-tx-row__left">
         <span class="mur-tx-row__icon" style="background-color: {{ $iconBg }}">
             <x-filament::icon :icon="$iconName" />

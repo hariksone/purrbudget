@@ -5,6 +5,7 @@ namespace App\Filament\Widgets;
 use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Family\FamilyAccessService;
+use Carbon\Carbon;
 use Filament\Widgets\ChartWidget;
 use Filament\Widgets\Concerns\InteractsWithPageFilters;
 use Illuminate\Database\Eloquent\Builder;
@@ -63,6 +64,7 @@ class ExpensesByCategoryChart extends ChartWidget
         $user = auth()->user();
         $userId = auth()->id();
         $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
+        $timezone = $user instanceof User ? $user->preferredTimezone() : User::DEFAULT_TIMEZONE;
         $activeCurrencyFilter = filled($this->filter) ? strtoupper($this->filter) : 'BASE';
         $targetCurrency = $activeCurrencyFilter === 'BASE' ? $baseCurrency : $activeCurrencyFilter;
 
@@ -78,14 +80,27 @@ class ExpensesByCategoryChart extends ChartWidget
             ->leftJoin('categories', 'categories.id', '=', 'transactions.category_id')
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->where('transactions.type', 'expense')
+            ->where('transactions.exclude_from_analytics', false)
             ->when(
                 filled($filters['date_from'] ?? null),
-                fn (Builder $query): Builder => $query->whereDate('transactions.happened_at', '>=', $filters['date_from']),
-                fn (Builder $query): Builder => $query->where('transactions.happened_at', '>=', now()->startOfMonth()),
+                fn (Builder $query): Builder => $query->where(
+                    'transactions.happened_at',
+                    '>=',
+                    Carbon::parse((string) $filters['date_from'], $timezone)->startOfDay()->utc(),
+                ),
+                fn (Builder $query): Builder => $query->where(
+                    'transactions.happened_at',
+                    '>=',
+                    now($timezone)->startOfMonth()->utc(),
+                ),
             )
             ->when(
                 filled($filters['date_to'] ?? null),
-                fn (Builder $query): Builder => $query->whereDate('transactions.happened_at', '<=', $filters['date_to']),
+                fn (Builder $query): Builder => $query->where(
+                    'transactions.happened_at',
+                    '<=',
+                    Carbon::parse((string) $filters['date_to'], $timezone)->endOfDay()->utc(),
+                ),
             )
             ->when(
                 $activeCurrencyFilter !== 'BASE',

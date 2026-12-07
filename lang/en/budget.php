@@ -151,6 +151,13 @@ return [
         'search_placeholder' => 'Search by note, account, or category...',
         'filter_uncategorized' => 'Uncategorized',
         'filter_period' => 'Period',
+        'exclude_from_analytics' => 'Exclude from analytics and budgets',
+        'exclude_from_analytics_help' => 'Useful for technical bank operations, jar withdrawals, or pass-through transfers. Account balance is unaffected.',
+        'excluded_badge' => 'Excluded from analytics',
+        'exclude_action' => 'Exclude from analytics',
+        'include_action' => 'Include in analytics',
+        'excluded_notification' => 'Transaction excluded from analytics',
+        'included_notification' => 'Transaction included in analytics',
     ],
     'category_rules' => [
         'single' => 'Category rule',

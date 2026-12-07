@@ -156,7 +156,7 @@ class NotificationDispatchService
 
     public function budgetAlertForTransaction(Transaction $transaction): ?string
     {
-        if ($transaction->type !== 'expense' || $transaction->category_id === null) {
+        if ($transaction->type !== 'expense' || $transaction->category_id === null || $transaction->exclude_from_analytics) {
             return null;
         }
 

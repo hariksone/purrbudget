@@ -217,7 +217,7 @@ class ManageTransactions extends ManageRecords
 
         $rows = $query
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
-            ->selectRaw("transactions.type, COALESCE(accounts.currency, 'UAH') as currency, SUM(transactions.amount) as total_amount, COUNT(*) as tx_count")
+            ->selectRaw("transactions.type, COALESCE(accounts.currency, 'UAH') as currency, SUM(CASE WHEN transactions.exclude_from_analytics = 0 THEN transactions.amount ELSE 0 END) as total_amount, COUNT(*) as tx_count")
             ->groupBy('transactions.type', 'accounts.currency')
             ->get();
 
@@ -306,6 +306,7 @@ class ManageTransactions extends ManageRecords
         $rows = $query
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->whereIn('transactions.type', ['income', 'expense'])
+            ->where('transactions.exclude_from_analytics', false)
             ->whereBetween('transactions.happened_at', [
                 Carbon::parse($minDate, $timezone)->startOfDay()->utc(),
                 Carbon::parse($maxDate, $timezone)->endOfDay()->utc(),

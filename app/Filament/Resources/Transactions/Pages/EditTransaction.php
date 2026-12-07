@@ -44,18 +44,10 @@ class EditTransaction extends EditRecord
             return $data;
         }
 
-        return array_merge(Arr::only($record->getAttributes(), [
-            'user_id',
-            'account_id',
-            'created_by',
-            'transfer_destination_account_id',
-            'type',
-            'external_source',
-            'external_id',
-            'external_payload',
-            'amount',
-            'destination_amount',
-            'happened_at',
-        ]), Arr::only($data, ['category_id', 'note']));
+        return Arr::only($data, [
+            'category_id',
+            'note',
+            'exclude_from_analytics',
+        ]);
     }
 }

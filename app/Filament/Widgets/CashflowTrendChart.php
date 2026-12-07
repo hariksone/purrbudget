@@ -38,19 +38,22 @@ class CashflowTrendChart extends ChartWidget
         $user = auth()->user();
         $userId = auth()->id();
         $baseCurrency = $user instanceof User ? $user->preferredBaseCurrency() : 'UAH';
+        $timezone = $user instanceof User ? $user->preferredTimezone() : User::DEFAULT_TIMEZONE;
         $filters = $this->filters ?? [];
 
         $monthsCount = (int) ($this->filter === '12' ? 12 : 6);
         $anchorMonth = filled($filters['date_to'] ?? null)
-            ? Carbon::parse($filters['date_to'])->startOfMonth()
-            : now()->startOfMonth();
+            ? Carbon::parse((string) $filters['date_to'], $timezone)->startOfMonth()
+            : now($timezone)->startOfMonth();
 
-        $rangeStart = $anchorMonth->copy()->subMonthsNoOverflow($monthsCount - 1)->startOfMonth();
-        $rangeEnd = $anchorMonth->copy()->endOfMonth();
+        $rangeStartLocal = $anchorMonth->copy()->subMonthsNoOverflow($monthsCount - 1)->startOfMonth();
+        $rangeEndLocal = $anchorMonth->copy()->endOfMonth();
+        $rangeStart = $rangeStartLocal->copy()->utc();
+        $rangeEnd = $rangeEndLocal->copy()->utc();
 
         /** @var array<string, array{label: string, income: float, expense: float}> $buckets */
         $buckets = [];
-        $cursor = $rangeStart->copy();
+        $cursor = $rangeStartLocal->copy();
 
         for ($index = 0; $index < $monthsCount; $index++) {
             $monthKey = $cursor->format('Y-m');
@@ -73,6 +76,7 @@ class CashflowTrendChart extends ChartWidget
             ->accessibleTransactionsQuery($userId, $scope)
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->whereIn('transactions.type', ['income', 'expense'])
+            ->where('transactions.exclude_from_analytics', false)
             ->whereBetween('transactions.happened_at', [$rangeStart, $rangeEnd])
             ->when(
                 filled($filters['account_id'] ?? null),
@@ -101,7 +105,7 @@ class CashflowTrendChart extends ChartWidget
             ]);
 
         foreach ($rows as $row) {
-            $monthKey = Carbon::parse($row->happened_at)->format('Y-m');
+            $monthKey = Carbon::parse($row->happened_at, 'UTC')->timezone($timezone)->format('Y-m');
 
             if (! isset($buckets[$monthKey])) {
                 continue;

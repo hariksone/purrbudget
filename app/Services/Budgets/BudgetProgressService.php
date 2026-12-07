@@ -137,6 +137,7 @@ class BudgetProgressService
             ->leftJoin('accounts', 'accounts.id', '=', 'transactions.account_id')
             ->where('transactions.user_id', $userId)
             ->where('transactions.type', 'expense')
+            ->where('transactions.exclude_from_analytics', false)
             ->whereNotNull('transactions.category_id')
             ->whereBetween('transactions.happened_at', [$start, $end])
             ->when(
@@ -167,6 +168,7 @@ class BudgetProgressService
             ->leftJoin('categories', 'categories.id', '=', 'transactions.category_id')
             ->where('accounts.family_id', $familyId)
             ->where('transactions.type', 'expense')
+            ->where('transactions.exclude_from_analytics', false)
             ->whereNotNull('transactions.category_id')
             ->whereBetween('transactions.happened_at', [$start, $end])
             ->when(

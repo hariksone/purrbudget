@@ -135,6 +135,198 @@ class MonobankSyncService
         return $syncedCount;
     }
 
+    public function shouldAutoExcludeFromAnalytics(?string $note): bool
+    {
+        $normalized = mb_strtolower(trim((string) $note), 'UTF-8');
+
+        if ($normalized === '') {
+            return false;
+        }
+
+        $patterns = [
+            'в рамках міграції рахунку',
+            'account migration',
+            'виплата банки',
+            'часткове зняття банки',
+            'розбиття банки',
+            'поповнення банки',
+            'на банку',
+            'з банки',
+        ];
+
+        foreach ($patterns as $pattern) {
+            if (str_contains($normalized, $pattern)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Retrospectively pair existing Monobank internal/family transfers,
+     * exclude technical migration/jar movements from analytics, and
+     * re-categorize generic "Other" / uncategorized Monobank transactions.
+     *
+     * @return array{paired: int, excluded: int, recategorized: int}
+     */
+    public function cleanupExistingTransactions(bool $dryRun = false): array
+    {
+        $pairedCount = 0;
+        $excludedCount = 0;
+        $recategorizedCount = 0;
+
+        $transactions = Transaction::query()
+            ->where('external_source', 'monobank')
+            ->whereIn('type', ['expense', 'income'])
+            ->whereNull('paired_external_id')
+            ->with(['account:id,user_id,family_id,currency,sync_source', 'category:id,system_key'])
+            ->orderBy('happened_at')
+            ->orderBy('id')
+            ->get();
+
+        $expenses = $transactions->where('type', 'expense')->values();
+        $incomes = $transactions->where('type', 'income')->values();
+        $consumedIds = [];
+
+        foreach ($expenses as $expense) {
+            /** @var Transaction $expense */
+            if (isset($consumedIds[$expense->getKey()]) || ! $expense->account instanceof Account) {
+                continue;
+            }
+
+            if ($this->shouldAutoExcludeFromAnalytics($expense->note)) {
+                continue;
+            }
+
+            $matchedIncome = $incomes
+                ->filter(function (Transaction $income) use ($expense, $consumedIds): bool {
+                    if (isset($consumedIds[$income->getKey()]) || ! $income->account instanceof Account) {
+                        return false;
+                    }
+
+                    if ((int) $income->account_id === (int) $expense->account_id) {
+                        return false;
+                    }
+
+                    if ($this->shouldAutoExcludeFromAnalytics($income->note)) {
+                        return false;
+                    }
+
+                    $sameUser = (int) $income->account->user_id === (int) $expense->account->user_id;
+                    $sameFamily = $expense->account->family_id !== null
+                        && (int) $income->account->family_id === (int) $expense->account->family_id;
+
+                    if (! $sameUser && ! $sameFamily) {
+                        return false;
+                    }
+
+                    if (strtoupper((string) $income->account->currency) !== strtoupper((string) $expense->account->currency)) {
+                        return false;
+                    }
+
+                    if (abs((float) $income->amount - (float) $expense->amount) >= 0.005) {
+                        return false;
+                    }
+
+                    return abs($income->happened_at->timestamp - $expense->happened_at->timestamp) <= self::TRANSFER_PAIR_WINDOW_SECONDS;
+                })
+                ->sortBy(fn (Transaction $income): int => abs($income->happened_at->timestamp - $expense->happened_at->timestamp))
+                ->first();
+
+            if (! $matchedIncome instanceof Transaction) {
+                continue;
+            }
+
+            $consumedIds[$expense->getKey()] = true;
+            $consumedIds[$matchedIncome->getKey()] = true;
+
+            if (! $dryRun) {
+                $expense->forceFill([
+                    'type' => 'transfer',
+                    'category_id' => null,
+                    'exclude_from_analytics' => false,
+                    'transfer_destination_account_id' => $matchedIncome->account_id,
+                    'paired_external_id' => $matchedIncome->external_id,
+                ])->save();
+
+                $matchedIncome->delete();
+            }
+
+            $pairedCount++;
+        }
+
+        $categoriesCacheByUser = [];
+        $rulesCacheByUser = [];
+
+        foreach ($transactions as $transaction) {
+            /** @var Transaction $transaction */
+            if (isset($consumedIds[$transaction->getKey()])) {
+                continue;
+            }
+
+            if (! $transaction->exclude_from_analytics && $this->shouldAutoExcludeFromAnalytics($transaction->note)) {
+                if (! $dryRun) {
+                    $transaction->forceFill(['exclude_from_analytics' => true])->save();
+                }
+
+                $excludedCount++;
+            }
+
+            $currentSystemKey = $transaction->category?->system_key;
+            $isGenericOrUncategorized = $transaction->category_id === null
+                || in_array($currentSystemKey, ['expense_other', 'income_other'], true);
+
+            if (! $isGenericOrUncategorized) {
+                continue;
+            }
+
+            $ownerId = (int) $transaction->user_id;
+
+            if (! isset($categoriesCacheByUser[$ownerId])) {
+                $categoriesCacheByUser[$ownerId] = $this->userCategoryService->systemCategoriesByKey($ownerId);
+                $rulesCacheByUser[$ownerId] = $this->categoryRuleMatcher->activeRulesForUser($ownerId);
+            }
+
+            $payload = is_array($transaction->external_payload) ? $transaction->external_payload : [];
+            $amountMinor = (int) round((float) $transaction->amount * 100);
+            $statementItem = [
+                'amount' => $transaction->type === 'income' ? $amountMinor : -$amountMinor,
+                'description' => $payload['description'] ?? $transaction->note,
+                'comment' => $payload['comment'] ?? null,
+                'counterName' => $payload['counterName'] ?? null,
+                'mcc' => $payload['mcc'] ?? null,
+            ];
+
+            $matchedCategory = $this->userCategoryService->matchMonobankCategory(
+                $ownerId,
+                $statementItem,
+                $categoriesCacheByUser[$ownerId],
+                $rulesCacheByUser[$ownerId],
+            );
+
+            if (
+                $matchedCategory === null
+                || (int) $matchedCategory->getKey() === (int) $transaction->category_id
+                || in_array($matchedCategory->system_key, ['expense_other', 'income_other'], true)
+            ) {
+                continue;
+            }
+
+            if (! $dryRun) {
+                $transaction->forceFill(['category_id' => $matchedCategory->getKey()])->save();
+            }
+
+            $recategorizedCount++;
+        }
+
+        return [
+            'paired' => $pairedCount,
+            'excluded' => $excludedCount,
+            'recategorized' => $recategorizedCount,
+        ];
+    }
+
     /**
      * @return array{account: Account, imported_count: int}
      */
@@ -357,13 +549,28 @@ class MonobankSyncService
         $categoriesByKey = $this->userCategoryService->systemCategoriesByKey($userId);
         $categoryRules = $this->categoryRuleMatcher->activeRulesForUser($userId);
 
-        $otherMonobankAccountIds = Account::query()
-            ->where('user_id', $userId)
+        $peerAccounts = Account::query()
             ->where('sync_source', 'monobank')
             ->where('currency', $account->currency)
             ->whereKeyNot($account->getKey())
+            ->where(function (Builder $query) use ($account, $userId): void {
+                $query->where('user_id', $userId);
+
+                if ($account->family_id !== null) {
+                    $query->orWhere('family_id', $account->family_id);
+                }
+            })
+            ->get(['id', 'user_id']);
+
+        $otherMonobankAccountIds = $peerAccounts
             ->pluck('id')
+            ->map(static fn (mixed $id): int => (int) $id)
             ->all();
+
+        $peerUserIds = array_values(array_unique([
+            $userId,
+            ...$peerAccounts->pluck('user_id')->map(static fn (mixed $id): int => (int) $id)->all(),
+        ]));
 
         $validStatements = collect($statements)
             ->filter(fn (mixed $item): bool => is_array($item) && isset($item['id'], $item['time'], $item['amount']))
@@ -380,7 +587,7 @@ class MonobankSyncService
 
         if ($statementIds !== []) {
             Transaction::query()
-                ->where('user_id', $userId)
+                ->whereIn('user_id', $peerUserIds)
                 ->where('external_source', 'monobank')
                 ->where(function (Builder $query) use ($statementIds): void {
                     $query->whereIn('external_id', $statementIds)
@@ -446,9 +653,18 @@ class MonobankSyncService
                 continue;
             }
 
-            if ($otherMonobankAccountIds !== [] && $amount > 0) {
+            $note = trim(
+                implode(' | ', array_filter([
+                    $statementItem['description'] ?? null,
+                    $statementItem['comment'] ?? null,
+                    $statementItem['counterName'] ?? null,
+                ])),
+            );
+            $excludeFromAnalytics = $this->shouldAutoExcludeFromAnalytics($note);
+
+            if ($otherMonobankAccountIds !== [] && $amount > 0 && ! $excludeFromAnalytics) {
                 $transferCandidate = $this->findMatchingTransferCandidate(
-                    $userId,
+                    $peerUserIds,
                     $otherMonobankAccountIds,
                     $type,
                     $amount,
@@ -488,13 +704,8 @@ class MonobankSyncService
                 'external_source' => 'monobank',
                 'external_id' => $externalId,
                 'amount' => $amount,
-                'note' => trim(
-                    implode(' | ', array_filter([
-                        $statementItem['description'] ?? null,
-                        $statementItem['comment'] ?? null,
-                        $statementItem['counterName'] ?? null,
-                    ])),
-                ),
+                'note' => $note,
+                'exclude_from_analytics' => $excludeFromAnalytics,
                 'happened_at' => $happenedAt,
                 'external_payload' => $statementItem,
             ]);
@@ -526,10 +737,11 @@ class MonobankSyncService
     }
 
     /**
+     * @param  list<int>  $peerUserIds
      * @param  list<int>  $otherMonobankAccountIds
      */
     private function findMatchingTransferCandidate(
-        int $userId,
+        array $peerUserIds,
         array $otherMonobankAccountIds,
         string $incomingType,
         float $amount,
@@ -538,11 +750,12 @@ class MonobankSyncService
         $oppositeType = $incomingType === 'expense' ? 'income' : 'expense';
 
         return Transaction::query()
-            ->where('user_id', $userId)
+            ->whereIn('user_id', $peerUserIds)
             ->where('external_source', 'monobank')
             ->whereIn('account_id', $otherMonobankAccountIds)
             ->where('type', $oppositeType)
             ->where('amount', $amount)
+            ->where('exclude_from_analytics', false)
             ->whereNull('paired_external_id')
             ->whereBetween('happened_at', [
                 $happenedAt->copy()->subSeconds(self::TRANSFER_PAIR_WINDOW_SECONDS),
@@ -568,6 +781,7 @@ class MonobankSyncService
             $candidate->forceFill([
                 'type' => 'transfer',
                 'category_id' => null,
+                'exclude_from_analytics' => false,
                 'transfer_destination_account_id' => $currentAccount->getKey(),
                 'paired_external_id' => $incomingExternalId,
             ])->save();
@@ -581,6 +795,9 @@ class MonobankSyncService
         $candidate->forceFill([
             'type' => 'transfer',
             'category_id' => null,
+            'exclude_from_analytics' => false,
+            'user_id' => $currentAccount->user_id,
+            'created_by' => $currentAccount->user_id,
             'account_id' => $currentAccount->getKey(),
             'transfer_destination_account_id' => $destinationAccountId,
             'external_id' => $incomingExternalId,

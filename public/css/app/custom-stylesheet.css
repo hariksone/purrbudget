@@ -438,6 +438,15 @@
     padding: 2px 0;
 }
 
+.mur-tx-row--excluded {
+    opacity: 0.58;
+}
+
+.mur-tx-row--excluded .mur-tx-row__amount {
+    text-decoration: line-through;
+    color: var(--mur-muted) !important;
+}
+
 .mur-tx-row__left {
     display: flex;
     align-items: center;

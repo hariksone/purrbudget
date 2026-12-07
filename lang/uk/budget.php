@@ -151,6 +151,13 @@ return [
         'search_placeholder' => 'Пошук за нотаткою, рахунком або категорією...',
         'filter_uncategorized' => 'Без категорії',
         'filter_period' => 'Період',
+        'exclude_from_analytics' => 'Не враховувати в аналітиці та бюджетах',
+        'exclude_from_analytics_help' => 'Корисно для технічних списань, виплат із банок чи транзитних переказів. Баланс рахунку не зміниться.',
+        'excluded_badge' => 'Поза аналітикою',
+        'exclude_action' => 'Виключити з аналітики',
+        'include_action' => 'Повернути в аналітику',
+        'excluded_notification' => 'Транзакцію виключено з аналітики',
+        'included_notification' => 'Транзакцію повернуто в аналітику',
     ],
     'category_rules' => [
         'single' => 'Правило категорії',

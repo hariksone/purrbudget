@@ -192,6 +192,12 @@ class TransactionResource extends Resource
                 ->disabled(fn (?Transaction $record = null, ?string $operation = null): bool => static::hasLockedMonobankFields($record, $operation))
                 ->default(fn () => now())
                 ->required(),
+            Toggle::make('exclude_from_analytics')
+                ->label(__('budget.transactions.exclude_from_analytics'))
+                ->helperText(__('budget.transactions.exclude_from_analytics_help'))
+                ->default(false)
+                ->hidden(fn (Get $get): bool => $get('type') === 'transfer')
+                ->columnSpanFull(),
         ];
     }
 
@@ -649,6 +655,25 @@ class TransactionResource extends Resource
                         Notification::make()
                             ->title(__('budget.transactions.create_rule_saved_title'))
                             ->body(__('budget.transactions.create_rule_saved_body', ['count' => $updatedCount]))
+                            ->success()
+                            ->send();
+                    }),
+                Action::make('toggleAnalyticsExclusion')
+                    ->label(fn (Transaction $record): string => $record->exclude_from_analytics
+                        ? __('budget.transactions.include_action')
+                        : __('budget.transactions.exclude_action'))
+                    ->icon(fn (Transaction $record): string => $record->exclude_from_analytics
+                        ? 'heroicon-m-eye'
+                        : 'heroicon-m-eye-slash')
+                    ->visible(fn (Transaction $record): bool => $record->type !== 'transfer' && static::canEdit($record))
+                    ->action(function (Transaction $record): void {
+                        $nextState = ! (bool) $record->exclude_from_analytics;
+                        $record->forceFill(['exclude_from_analytics' => $nextState])->save();
+
+                        Notification::make()
+                            ->title($nextState
+                                ? __('budget.transactions.excluded_notification')
+                                : __('budget.transactions.included_notification'))
                             ->success()
                             ->send();
                     }),
