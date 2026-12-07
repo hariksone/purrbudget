@@ -307,49 +307,77 @@ class NotificationDispatchService
 
     public function notifyMonobankTransaction(Transaction $transaction): void
     {
-        if (! in_array($transaction->type, ['expense', 'income'], true)) {
-            return;
-        }
-
-        $transaction->loadMissing(['user', 'account', 'category']);
-        $user = $transaction->user;
-
         if (
-            ! $user instanceof User
-            || ! $user->notify_monobank_transactions
-            || ! $user->hasTelegramLinked()
+            ! in_array($transaction->type, ['expense', 'income'], true)
+            || $transaction->exclude_from_analytics
             || ! $this->telegramClient->isConfigured()
         ) {
             return;
         }
 
-        $dedupeKey = "monobank:tx-push:{$transaction->getKey()}";
+        $transaction->loadMissing(['user', 'account.user', 'category']);
 
-        if (! Cache::add($dedupeKey, true, now()->addDay())) {
-            return;
+        /** @var array<int, User> $recipients */
+        $recipients = [];
+
+        if ($transaction->user instanceof User) {
+            $recipients[(int) $transaction->user->getKey()] = $transaction->user;
         }
 
-        $this->withLocale($user->preferredLocale(), function () use ($transaction, $user): void {
-            $this->telegramClient->sendMessage(
-                (string) $user->telegram_chat_id,
-                $this->formatMonobankTransactionMessage($transaction),
-                replyMarkup: [
-                    'inline_keyboard' => [
-                        [
+        $accountFamilyId = $transaction->account?->family_id;
+
+        if ($accountFamilyId !== null) {
+            FamilyMember::query()
+                ->where('family_id', $accountFamilyId)
+                ->with('user')
+                ->get()
+                ->each(function (FamilyMember $member) use (&$recipients): void {
+                    if ($member->user instanceof User) {
+                        $recipients[(int) $member->user->getKey()] = $member->user;
+                    }
+                });
+        }
+
+        foreach ($recipients as $recipientId => $recipient) {
+            if (! $recipient->notify_monobank_transactions || ! $recipient->hasTelegramLinked()) {
+                continue;
+            }
+
+            $dedupeKey = "monobank:tx-push:{$transaction->getKey()}:u:{$recipientId}";
+
+            if (! Cache::add($dedupeKey, true, now()->addDay())) {
+                continue;
+            }
+
+            $canEdit = $this->familyAccessService->canEditTransaction($recipient, $transaction);
+            $showOwnerName = (int) $transaction->user_id !== $recipientId;
+
+            $this->withLocale($recipient->preferredLocale(), function () use ($transaction, $recipient, $canEdit, $showOwnerName): void {
+                $replyMarkup = $canEdit
+                    ? [
+                        'inline_keyboard' => [
                             [
-                                'text' => __('budget.telegram.btn_change_category'),
-                                'callback_data' => "tx:cat:{$transaction->getKey()}:0",
+                                [
+                                    'text' => __('budget.telegram.btn_change_category'),
+                                    'callback_data' => "tx:cat:{$transaction->getKey()}:0",
+                                ],
                             ],
                         ],
-                    ],
-                ],
-            );
-        });
+                    ]
+                    : null;
+
+                $this->telegramClient->sendMessage(
+                    (string) $recipient->telegram_chat_id,
+                    $this->formatMonobankTransactionMessage($transaction, $showOwnerName),
+                    replyMarkup: $replyMarkup,
+                );
+            });
+        }
     }
 
-    public function formatMonobankTransactionMessage(Transaction $transaction): string
+    public function formatMonobankTransactionMessage(Transaction $transaction, bool $includeOwnerName = false): string
     {
-        $transaction->loadMissing(['account', 'category']);
+        $transaction->loadMissing(['account.user', 'category']);
         $account = $transaction->account;
         $currency = $account?->currency ?? 'UAH';
         $isIncome = $transaction->type === 'income';
@@ -366,7 +394,13 @@ class NotificationDispatchService
         $metaLine = e(__('budget.categories.single')).': <b>'.e($categoryName).'</b>';
 
         if ($account instanceof Account) {
-            $metaLine .= ' · '.e($account->name);
+            $accountLabel = $account->name;
+
+            if ($includeOwnerName && filled($account->user?->name)) {
+                $accountLabel .= " ({$account->user->name})";
+            }
+
+            $metaLine .= ' · '.e($accountLabel);
         }
 
         $lines = [$headline, $metaLine];

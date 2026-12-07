@@ -207,6 +207,7 @@ class TransactionResource extends Resource
             ->label(__('budget.transactions.add_short'))
             ->icon('heroicon-m-plus')
             ->color('primary')
+            ->extraAttributes(['class' => 'mur-hide-mobile-quick-add'])
             ->modalHeading(__('budget.transactions.add_action'))
             ->modalSubmitActionLabel(__('budget.common.save'))
             ->modalWidth(Width::Large)

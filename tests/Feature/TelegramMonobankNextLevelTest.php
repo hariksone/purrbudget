@@ -6,6 +6,7 @@ use App\Models\SavingsGoal;
 use App\Models\Transaction;
 use App\Models\User;
 use App\Services\Family\FamilyService;
+use App\Services\Monobank\MonobankSyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request as HttpRequest;
 use Illuminate\Support\Facades\Http;
@@ -416,4 +417,104 @@ test('monobank dispatch command syncs monobank jars in background while respecti
         ->and((float) $jarTwo->fresh()->current_amount)->toBe(2000.0)
         ->and($jarTwo->fresh()->is_completed)->toBeTrue()
         ->and((float) $recentJar->fresh()->current_amount)->toBe(100.0);
+});
+
+test('monobank transaction push notifies family members on shared cards and supports incremental sync fallback', function () {
+    config([
+        'services.telegram.bot_token' => 'bot-token',
+    ]);
+
+    Http::fake([
+        'https://api.telegram.org/*' => Http::response(['ok' => true]),
+        'https://api.monobank.ua/personal/client-info' => Http::response([
+            'accounts' => [
+                [
+                    'id' => 'mono-shared-partner',
+                    'currencyCode' => 980,
+                    'balance' => 748700,
+                    'creditLimit' => 0,
+                    'maskedPan' => ['444111******4686'],
+                ],
+            ],
+        ]),
+        'https://api.monobank.ua/personal/statement/*' => Http::response([
+            [
+                'id' => 'sync-fallback-tx-1',
+                'time' => now()->subMinutes(2)->timestamp,
+                'description' => 'Сільпо',
+                'mcc' => 5411,
+                'amount' => -25000,
+                'balance' => 723700,
+            ],
+        ]),
+    ]);
+
+    $owner = User::factory()->create([
+        'name' => 'Igor',
+        'locale' => 'uk',
+        'telegram_id' => '55001',
+        'telegram_chat_id' => '55001',
+        'notify_monobank_transactions' => true,
+        'notify_budget_alerts' => false,
+    ]);
+    $partner = User::factory()->create([
+        'name' => 'Anna',
+        'locale' => 'uk',
+        'telegram_id' => '55002',
+        'telegram_chat_id' => '55002',
+        'notify_monobank_transactions' => false,
+        'notify_budget_alerts' => false,
+    ]);
+
+    $familyService = app(FamilyService::class);
+    $family = $familyService->createFamily($owner, 'Мяу');
+    $invite = $familyService->createInvitation($family, $owner, 'editor');
+    $familyService->acceptInvitation($invite, $partner);
+
+    $partnerWebhookToken = $partner->ensureMonobankWebhookToken();
+
+    $partnerCard = Account::factory()->create([
+        'user_id' => $partner->id,
+        'family_id' => $family->id,
+        'name' => 'Mono Anna',
+        'currency' => 'UAH',
+        'sync_source' => 'monobank',
+        'external_account_id' => 'mono-shared-partner',
+        'sync_token' => 'token-shared-partner',
+        'last_synced_at' => now()->subMinutes(5),
+    ]);
+
+    // 1. Webhook on partner's shared card notifies Igor (who enabled pushes), not Anna (disabled)
+    $this->postJson(route('webhooks.monobank', ['token' => $partnerWebhookToken]), [
+        'type' => 'StatementItem',
+        'data' => [
+            'account' => 'mono-shared-partner',
+            'statementItem' => [
+                'id' => 'partner-uklon-1',
+                'time' => now()->timestamp,
+                'description' => 'Uklon',
+                'mcc' => 4121,
+                'amount' => -13400,
+                'balance' => 748700,
+            ],
+        ],
+    ])->assertOk();
+
+    $uklonTx = Transaction::query()->where('external_id', 'partner-uklon-1')->firstOrFail();
+
+    Http::assertSent(fn (HttpRequest $request): bool => str_contains($request->url(), '/sendMessage')
+        && $request['chat_id'] === '55001'
+        && str_contains((string) $request['text'], 'Uklon')
+        && str_contains((string) $request['text'], 'Anna')
+        && ($request['reply_markup']['inline_keyboard'][0][0]['callback_data'] ?? null) === "tx:cat:{$uklonTx->id}:0");
+
+    Http::assertNotSent(fn (HttpRequest $request): bool => str_contains($request->url(), '/sendMessage')
+        && $request['chat_id'] === '55002');
+
+    // 2. Incremental syncAccount() also sends push to Igor for fresh transactions
+    app(MonobankSyncService::class)->syncAccount($partnerCard, userId: $partner->id);
+
+    Http::assertSent(fn (HttpRequest $request): bool => str_contains($request->url(), '/sendMessage')
+        && $request['chat_id'] === '55001'
+        && str_contains((string) $request['text'], 'Сільпо'));
 });

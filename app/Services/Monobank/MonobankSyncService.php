@@ -522,7 +522,7 @@ class MonobankSyncService
             'sync_meta' => $this->extractSyncMeta($monobankAccount),
         ])->save();
 
-        $importedCount = $this->syncAccount($account, null, $userId, $monobankAccount);
+        $importedCount = $this->syncAccount($account, null, $userId, $monobankAccount, notifyCreated: false);
         $this->tryRegisterWebhook($userId, $token);
 
         return [
@@ -656,8 +656,13 @@ class MonobankSyncService
         return false;
     }
 
-    public function syncAccount(Account $account, ?Carbon $importFrom = null, ?int $userId = null, ?array $monobankAccount = null): int
-    {
+    public function syncAccount(
+        Account $account,
+        ?Carbon $importFrom = null,
+        ?int $userId = null,
+        ?array $monobankAccount = null,
+        bool $notifyCreated = true,
+    ): int {
         if ($account->sync_source !== 'monobank' || blank($account->sync_token) || blank($account->external_account_id)) {
             throw new RuntimeException('Account is not configured for Monobank sync.');
         }
@@ -667,6 +672,8 @@ class MonobankSyncService
         if (blank($userId)) {
             throw new RuntimeException('Account owner is required for Monobank sync.');
         }
+
+        $wasPreviouslySynced = $account->last_synced_at !== null;
 
         try {
             if ($monobankAccount === null) {
@@ -693,6 +700,30 @@ class MonobankSyncService
                 'last_synced_at' => now(),
                 'sync_failed_at' => null,
             ])->save();
+
+            if ($notifyCreated && $wasPreviouslySynced) {
+                $freshCutoff = now()->subDay();
+
+                foreach ($result['created_transactions'] as $createdTransaction) {
+                    if ($createdTransaction->happened_at === null || $createdTransaction->happened_at->lt($freshCutoff)) {
+                        continue;
+                    }
+
+                    $createdTransaction->setRelation('account', $account);
+
+                    try {
+                        $this->notificationDispatchService->notifyMonobankTransaction($createdTransaction);
+                    } catch (Throwable $exception) {
+                        report($exception);
+                    }
+
+                    try {
+                        $this->notificationDispatchService->notifyBudgetAlertForTransaction($createdTransaction);
+                    } catch (Throwable $exception) {
+                        report($exception);
+                    }
+                }
+            }
 
             return $result['imported_count'];
         } catch (ConnectionException|RequestException $exception) {

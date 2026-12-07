@@ -335,7 +335,37 @@ html.mur-privacy-mode .fi-wi-chart canvas {
 }
 
 /* Mobile header actions grid & full-width table search */
+@media (max-width: 767px) {
+    .mur-hide-mobile-quick-add {
+        display: none !important;
+    }
+}
+
 @media (max-width: 639px) {
+    .fi-header:has(.mur-hide-mobile-quick-add) {
+        display: flex !important;
+        flex-direction: row !important;
+        align-items: center !important;
+        justify-content: space-between !important;
+        gap: 0.75rem !important;
+    }
+
+    .fi-header:has(.mur-hide-mobile-quick-add) .fi-header-actions-ctn {
+        width: auto !important;
+        flex-shrink: 0;
+    }
+
+    .fi-header:has(.mur-hide-mobile-quick-add) .fi-header-actions-ctn > .fi-ac {
+        display: flex !important;
+        width: auto !important;
+    }
+
+    .fi-header:has(.mur-hide-mobile-quick-add) .fi-header-actions-ctn > .fi-ac .fi-btn {
+        width: auto !important;
+        padding: 0.42rem 0.75rem !important;
+        font-size: 0.8125rem !important;
+    }
+
     .fi-header-actions-ctn {
         width: 100%;
     }
