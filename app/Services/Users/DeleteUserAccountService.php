@@ -9,6 +9,9 @@ use App\Models\CategoryRule;
 use App\Models\Family;
 use App\Models\FamilyInvitation;
 use App\Models\FamilyMember;
+use App\Models\McpOAuthAuthorizationCode;
+use App\Models\McpOAuthClient;
+use App\Models\McpToken;
 use App\Models\RecurringTransaction;
 use App\Models\SavingsGoal;
 use App\Models\Transaction;
@@ -48,6 +51,9 @@ class DeleteUserAccountService
             Budget::query()->where('user_id', $userId)->delete();
             CategoryRule::query()->where('user_id', $userId)->delete();
             SavingsGoal::query()->where('user_id', $userId)->delete();
+            McpOAuthAuthorizationCode::query()->where('user_id', $userId)->delete();
+            McpToken::query()->where('user_id', $userId)->delete();
+            McpOAuthClient::query()->where('user_id', $userId)->delete();
             Account::query()->where('user_id', $userId)->delete();
 
             Category::query()->where('user_id', $userId)->update(['parent_id' => null]);

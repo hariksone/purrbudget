@@ -185,6 +185,16 @@ class User extends Authenticatable implements FilamentUser, HasLocalePreference,
         return $this->hasMany(SavingsGoal::class);
     }
 
+    public function mcpTokens(): HasMany
+    {
+        return $this->hasMany(McpToken::class);
+    }
+
+    public function mcpOAuthClients(): HasMany
+    {
+        return $this->hasMany(McpOAuthClient::class);
+    }
+
     public function familyMembership(): HasOne
     {
         return $this->hasOne(FamilyMember::class);

@@ -14,6 +14,10 @@ return Application::configure(basePath: dirname(__DIR__))
         $middleware->validateCsrfTokens(except: [
             'webhooks/telegram',
             'webhooks/monobank/*',
+            'mcp/*',
+            'oauth/register',
+            'oauth/token',
+            'oauth/revoke',
         ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

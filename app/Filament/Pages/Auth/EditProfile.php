@@ -2,9 +2,13 @@
 
 namespace App\Filament\Pages\Auth;
 
+use App\Models\McpOAuthClient;
+use App\Models\McpToken;
 use App\Models\User;
 use App\Services\Currency\CurrencyExchangeService;
 use App\Services\Family\FamilyAccessService;
+use App\Services\Mcp\McpOAuthService;
+use App\Services\Mcp\McpTokenService;
 use App\Services\Reports\NotificationDispatchService;
 use App\Services\Telegram\TelegramAuthService;
 use App\Services\Users\DeleteUserAccountService;
@@ -20,6 +24,7 @@ use Filament\Notifications\Notification;
 use Filament\Schemas\Components\Component;
 use Filament\Schemas\Components\Section;
 use Filament\Schemas\Components\Utilities\Get;
+use Filament\Schemas\Components\View;
 use Filament\Schemas\Schema;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\Rules\In;
@@ -28,6 +33,16 @@ use Prunacatalin\FilamentLocaleSwitcher\LocaleSwitchPlugin;
 
 class EditProfile extends BaseEditProfile
 {
+    public ?string $freshMcpToken = null;
+
+    public ?string $freshMcpTokenName = null;
+
+    public ?string $freshOAuthClientId = null;
+
+    public ?string $freshOAuthClientSecret = null;
+
+    public ?string $freshOAuthClientName = null;
+
     private ?string $previousLocale = null;
 
     private bool $localeChanged = false;
@@ -152,6 +167,111 @@ class EditProfile extends BaseEditProfile
                             ->label(__('budget.reports.monobank_transactions_enabled'))
                             ->helperText(__('budget.reports.monobank_transactions_help')),
                     ]),
+                Section::make(__('budget.mcp.section_title'))
+                    ->key('mcp_access')
+                    ->description(__('budget.mcp.section_description'))
+                    ->headerActions([
+                        Action::make('createMcpToken')
+                            ->label(__('budget.mcp.create_token_action'))
+                            ->icon('heroicon-o-key')
+                            ->color('primary')
+                            ->schema([
+                                TextInput::make('name')
+                                    ->label(__('budget.mcp.token_name'))
+                                    ->placeholder('Claude Desktop / Cursor / Antigravity')
+                                    ->maxLength(120)
+                                    ->required(),
+                                Select::make('access_level')
+                                    ->label(__('budget.mcp.access_level'))
+                                    ->options([
+                                        'read' => __('budget.mcp.levels.read'),
+                                        'read_write' => __('budget.mcp.levels.read_write'),
+                                    ])
+                                    ->default('read')
+                                    ->in(['read', 'read_write'])
+                                    ->required(),
+                            ])
+                            ->action(function (array $data, McpTokenService $tokenService): void {
+                                $user = $this->getUser();
+
+                                if (! $user instanceof User) {
+                                    return;
+                                }
+
+                                $abilities = ($data['access_level'] ?? 'read') === 'read_write'
+                                    ? [McpToken::ABILITY_READ, McpToken::ABILITY_WRITE]
+                                    : [McpToken::ABILITY_READ];
+
+                                $created = $tokenService->createToken(
+                                    user: $user,
+                                    name: (string) ($data['name'] ?? 'MCP Client'),
+                                    abilities: $abilities,
+                                );
+
+                                $this->freshMcpToken = $created['plain_text_token'];
+                                $this->freshMcpTokenName = $created['token']->name;
+
+                                Notification::make()
+                                    ->title(__('budget.mcp.token_created_title'))
+                                    ->success()
+                                    ->send();
+                            }),
+                        Action::make('createOAuthClient')
+                            ->label(__('budget.mcp.create_oauth_client_action'))
+                            ->icon('heroicon-o-shield-check')
+                            ->color('gray')
+                            ->schema([
+                                TextInput::make('name')
+                                    ->label(__('budget.mcp.oauth_client_name'))
+                                    ->placeholder('Google Gemini')
+                                    ->maxLength(120)
+                                    ->required(),
+                                TextInput::make('redirect_uri')
+                                    ->label(__('budget.mcp.oauth_redirect_uri'))
+                                    ->helperText(__('budget.mcp.oauth_redirect_uri_help'))
+                                    ->placeholder('https://...')
+                                    ->url()
+                                    ->maxLength(500)
+                                    ->required(),
+                            ])
+                            ->action(function (array $data, McpOAuthService $oauthService): void {
+                                $user = $this->getUser();
+
+                                if (! $user instanceof User) {
+                                    return;
+                                }
+
+                                try {
+                                    $created = $oauthService->registerClient(
+                                        name: (string) ($data['name'] ?? 'Google Gemini'),
+                                        redirectUris: [(string) ($data['redirect_uri'] ?? '')],
+                                        tokenEndpointAuthMethod: 'client_secret_post',
+                                        owner: $user,
+                                        isDynamic: false,
+                                    );
+                                } catch (\InvalidArgumentException $exception) {
+                                    Notification::make()
+                                        ->title($exception->getMessage())
+                                        ->danger()
+                                        ->send();
+
+                                    return;
+                                }
+
+                                $this->freshOAuthClientId = $created['client']->client_id;
+                                $this->freshOAuthClientSecret = $created['client_secret'];
+                                $this->freshOAuthClientName = $created['client']->name;
+
+                                Notification::make()
+                                    ->title(__('budget.mcp.oauth_client_created_title'))
+                                    ->success()
+                                    ->send();
+                            }),
+                    ])
+                    ->schema([
+                        View::make('filament.pages.mcp-tokens-section')
+                            ->viewData(fn (): array => $this->getMcpSectionViewData()),
+                    ]),
             ]);
     }
 
@@ -240,6 +360,132 @@ class EditProfile extends BaseEditProfile
         }
 
         return parent::getRedirectUrl();
+    }
+
+    public function revokeMcpToken(int $tokenId): void
+    {
+        $user = $this->getUser();
+
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $token = McpToken::query()
+            ->where('user_id', $user->getKey())
+            ->whereKey($tokenId)
+            ->first();
+
+        if (! $token instanceof McpToken) {
+            return;
+        }
+
+        app(McpTokenService::class)->revoke($token);
+
+        Notification::make()
+            ->title(__('budget.mcp.token_revoked_title'))
+            ->success()
+            ->send();
+    }
+
+    public function dismissFreshMcpToken(): void
+    {
+        $this->freshMcpToken = null;
+        $this->freshMcpTokenName = null;
+    }
+
+    public function dismissFreshOAuthClient(): void
+    {
+        $this->freshOAuthClientId = null;
+        $this->freshOAuthClientSecret = null;
+        $this->freshOAuthClientName = null;
+    }
+
+    public function deleteOAuthClient(int $clientId): void
+    {
+        $user = $this->getUser();
+
+        if (! $user instanceof User) {
+            return;
+        }
+
+        $client = McpOAuthClient::query()
+            ->where('user_id', $user->getKey())
+            ->whereKey($clientId)
+            ->first();
+
+        if (! $client instanceof McpOAuthClient) {
+            return;
+        }
+
+        $client->delete();
+
+        Notification::make()
+            ->title(__('budget.mcp.oauth_client_deleted_title'))
+            ->success()
+            ->send();
+    }
+
+    /**
+     * @return array<string, mixed>
+     */
+    protected function getMcpSectionViewData(): array
+    {
+        $user = $this->getUser();
+        $endpoint = url('/mcp/purrbudget');
+        $timezone = $user instanceof User ? $user->preferredTimezone() : User::DEFAULT_TIMEZONE;
+
+        $tokens = $user instanceof User
+            ? $user->mcpTokens()
+                ->latest('id')
+                ->get()
+                ->map(static fn (McpToken $token): array => [
+                    'id' => (int) $token->getKey(),
+                    'name' => (string) $token->name,
+                    'can_write' => $token->canWrite(),
+                    'last_used_at' => $token->last_used_at?->copy()->timezone($timezone)->format('d.m.Y H:i'),
+                    'created_at' => $token->created_at?->copy()->timezone($timezone)->format('d.m.Y H:i') ?? '',
+                ])
+                ->all()
+            : [];
+
+        $oauthClients = $user instanceof User
+            ? $user->mcpOAuthClients()
+                ->where('is_dynamic', false)
+                ->latest('id')
+                ->get()
+                ->map(static fn (McpOAuthClient $client): array => [
+                    'id' => (int) $client->getKey(),
+                    'name' => (string) $client->name,
+                    'client_id' => (string) $client->client_id,
+                    'redirect_uris' => is_array($client->redirect_uris) ? $client->redirect_uris : [],
+                ])
+                ->all()
+            : [];
+
+        $snippetToken = filled($this->freshMcpToken) ? (string) $this->freshMcpToken : 'YOUR_MCP_TOKEN';
+
+        $configSnippet = (string) json_encode([
+            'mcpServers' => [
+                'purrbudget' => [
+                    'url' => $endpoint,
+                    'headers' => [
+                        'Authorization' => "Bearer {$snippetToken}",
+                    ],
+                ],
+            ],
+        ], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+
+        return [
+            'endpoint' => $endpoint,
+            'freshToken' => $this->freshMcpToken,
+            'freshTokenName' => $this->freshMcpTokenName,
+            'freshOAuthClientId' => $this->freshOAuthClientId,
+            'freshOAuthClientSecret' => $this->freshOAuthClientSecret,
+            'freshOAuthClientName' => $this->freshOAuthClientName,
+            'tokens' => $tokens,
+            'oauthClients' => $oauthClients,
+            'configSnippet' => $configSnippet,
+        ];
     }
 
     protected function getHeaderActions(): array
